@@ -27,13 +27,12 @@ public final class JudgeMod implements ModInitializer {
 
 		CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> dispatcher.register(
 			Commands.literal("oekaki")
-				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
-				.then(Commands.literal("key").then(Commands.argument("key", StringArgumentType.string()).executes(ctx -> {
+				.then(Commands.literal("key").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).then(Commands.argument("key", StringArgumentType.string()).executes(ctx -> {
 					cfg.setApiKey(StringArgumentType.getString(ctx, "key"));
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.saved"));
 					return 1;
 				})))
-				.then(Commands.literal("model").then(Commands.argument("name", StringArgumentType.string()).executes(ctx -> {
+				.then(Commands.literal("model").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).then(Commands.argument("name", StringArgumentType.string()).executes(ctx -> {
 					cfg.setModel(StringArgumentType.getString(ctx, "name"));
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.saved"));
 					return 1;
@@ -43,7 +42,7 @@ public final class JudgeMod implements ModInitializer {
 						cfg.hasKey() ? "oekaki.judge.command.status.key" : "oekaki.judge.command.status.nokey", cfg.model()));
 					return 1;
 				}))
-				.then(Commands.literal("reload").executes(ctx -> {
+				.then(Commands.literal("reload").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(ctx -> {
 					cfg.load();
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.reloaded"));
 					return 1;

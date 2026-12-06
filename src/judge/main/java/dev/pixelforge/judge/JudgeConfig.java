@@ -41,7 +41,8 @@ public final class JudgeConfig {
 				+ ",\n  \"budget\": " + budget + ",\n  \"timeoutSec\": " + timeoutSec + "\n}\n";
 			Files.writeString(file, json, StandardCharsets.UTF_8);
 		} catch (IOException e) {
-			throw new IllegalStateException("config write failed: " + e.getClass().getSimpleName());
+			// 書けない環境でも起動は続ける（設定はメモリ上の値で動く）
+			org.slf4j.LoggerFactory.getLogger("oekaki-judge").warn("config/oekaki.json に書けませんでした: {}", e.getClass().getSimpleName());
 		}
 	}
 

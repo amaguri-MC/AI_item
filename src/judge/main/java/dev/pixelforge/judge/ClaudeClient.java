@@ -68,8 +68,8 @@ public final class ClaudeClient {
 		}
 	}
 
-	private static JudgeResult local(Drawing d, long seed) {
-		return new JudgeResult(Balance.clamp(LocalJudge.judge(d, seed)), true);
+	private JudgeResult local(Drawing d, long seed) {
+		return new JudgeResult(Balance.clamp(LocalJudge.judge(d, seed), config.budget()), true);
 	}
 
 	/** Messages API の返答から text ブロックを連結して取り出す。 */
@@ -103,7 +103,7 @@ public final class ClaudeClient {
 	static String sanitizeHint(String hint) {
 		if (hint == null) return "";
 		StringBuilder b = new StringBuilder();
-		for (int i = 0; i < hint.length() && b.length() < 64; i++) {
+		for (int i = 0; i < hint.length() && b.length() < 32; i++) {
 			char c = hint.charAt(i);
 			b.append(Character.isISOControl(c) ? ' ' : c);
 		}

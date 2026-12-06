@@ -162,7 +162,7 @@ public final class ItemEffects {
 		Integer last = LIGHTNING_AT.get(key);
 		if (last != null && now - last < LIGHTNING_COOLDOWN) return;
 		LIGHTNING_AT.put(key, now);
-		LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(sl, EntitySpawnReason.TRIGGERED);
+		LightningBolt bolt = net.minecraft.world.entity.EntityTypes.LIGHTNING_BOLT.create(sl, EntitySpawnReason.TRIGGERED);
 		if (bolt != null) {
 			bolt.snapTo(target.position());
 			bolt.setVisualOnly(true); // 見た目と音だけ。ダメージは下で持ち主を除いて自前で与える

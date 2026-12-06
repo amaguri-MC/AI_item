@@ -13,7 +13,7 @@ import net.minecraft.world.level.GameType;
 
 /** 染料の色の解放（サーバー側が権威）。一度解放した色は死んでも消えない。 */
 public final class ColorUnlocks {
-	public static final String[] JA = {"白", "橙", "赤紫", "空", "黄", "黄緑", "桃", "灰", "薄灰", "青緑", "紫", "青", "茶", "緑", "赤", "黒"};
+	public static final String[] JA = {"白", "オレンジ", "マゼンタ", "水色", "黄色", "黄緑", "ピンク", "灰色", "薄灰色", "青緑", "紫", "青", "茶色", "緑", "赤", "黒"};
 
 	public static boolean isCreativeLike(ServerPlayer p) {
 		GameType t = p.gameMode();
