@@ -20,7 +20,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y xvfb mesa-utils libgl1-mesa-dri
       - run: chmod +x ./gradlew && mkdir -p run && echo "eula=true" > run/eula.txt && echo "lang:ja_jp" > run/options.txt
       - name: resolve build dependencies (retried)
-        run: for i in 1 2 3; do ./gradlew help && exit 0; sleep 30; done; exit 1
+        run: for i in 1 2 3 4 5; do ./gradlew help --no-configuration-cache && exit 0; sleep 90; done; exit 1
         shell: bash
       - name: run client game test
         timeout-minutes: 22
