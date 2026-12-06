@@ -8,6 +8,7 @@ import dev.pixelforge.core.EffectType;
 import dev.pixelforge.core.ItemKind;
 import dev.pixelforge.core.ItemSpec;
 import dev.pixelforge.core.Palette;
+import dev.pixelforge.core.Rank;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -42,6 +43,13 @@ public final class DrawnItemFactory {
 	private static final int LORE_WRAP = 18;
 
 	private DrawnItemFactory() {}
+
+	/** 色無制限モードの絵から作る。見た目用に DRAWING_RGB、互換用に一番近い染料色の DRAWING も入れる。 */
+	public static ItemStack createRgb(ItemSpec spec, int[] argb, String author) {
+		ItemStack stack = create(spec, Drawing.fromArgb(argb), author);
+		stack.set(OekakiComponents.DRAWING_RGB, argb.clone());
+		return stack;
+	}
 
 	public static ItemStack create(ItemSpec spec, Drawing drawing, String author) {
 		int count = switch (spec.kind()) { case THROWABLE -> 8; case FOOD -> 4; default -> 1; };
@@ -137,7 +145,7 @@ public final class DrawnItemFactory {
 
 	// ---- 名前と説明
 	private static Component name(ItemSpec spec, Drawing drawing) {
-		return Component.literal(spec.name()).withStyle(Style.EMPTY.withColor(nameColor(drawing)).withItalic(false).withBold(true));
+		return Component.literal(spec.name()).withStyle(Style.EMPTY.withColor(spec.rank().color()).withItalic(false).withBold(spec.rank() == Rank.S));
 	}
 
 	/** 絵でいちばん多い色（黒・暗い灰・白は縁取り/背景として除く）。暗ければ明るく寄せる。 */
@@ -161,6 +169,8 @@ public final class DrawnItemFactory {
 
 	private static List<Component> lore(ItemSpec spec, String author) {
 		List<Component> out = new ArrayList<>();
+		Rank rank = spec.rank();
+		out.add(line(Component.translatable("oekaki.item.lore.rank", rank.name(), rank.label()), rank.color()));
 		out.add(line(Component.translatable("oekaki.item.kind." + spec.kind().name().toLowerCase()), 0x8FA3B8));
 		String d = spec.description();
 		for (int i = 0; i < d.length(); ) {

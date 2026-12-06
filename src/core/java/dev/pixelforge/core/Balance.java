@@ -6,7 +6,7 @@ import java.util.List;
 /** 合計コスト = Σpower + damage/3 ≤ budget。超えたら弱い効果から削る。 */
 public final class Balance {
     private Balance() {}
-    public static final int DEFAULT_BUDGET = 6;
+    public static final int DEFAULT_BUDGET = 6; // 旧既定（互換のため残す）
 
     public static double cost(ItemSpec s) {
         int p = 0;
@@ -14,11 +14,16 @@ public final class Balance {
         return p + s.damage() / 3.0;
     }
 
-    public static ItemSpec clamp(ItemSpec s) { return clamp(s, DEFAULT_BUDGET); }
-
-    public static ItemSpec clamp(ItemSpec s, int budget) {
-        List<Effect> es = new ArrayList<>(s.effects());
-        int damage = s.damage();
+    /** ランクで丸める: damage≤damageCap、効果数≤maxEffects、各power≤maxPower、durability=rank.durability()、予算 rank.budget()。 */
+    public static ItemSpec clamp(ItemSpec s) {
+        Rank r = s.rank();
+        int budget = r.budget();
+        List<Effect> es = new ArrayList<>();
+        for (Effect e : s.effects()) {
+            if (es.size() >= r.maxEffects()) break;
+            es.add(new Effect(e.type(), Math.min(e.power(), r.maxPower())));
+        }
+        int damage = Math.min(s.damage(), r.damageCap());
         // 整数で比較: 3*Σpower + damage ≤ 3*budget
         while (true) {
             int sum = 0;
@@ -33,7 +38,10 @@ public final class Balance {
                 damage--;
             } else break;
         }
-        return new ItemSpec(s.kind(), s.name(), s.description(), damage, s.attackSpeed(), s.durability(),
-                s.cooldownTicks(), es);
+        return new ItemSpec(s.kind(), s.name(), s.description(), damage, s.attackSpeed(), r.durability(),
+                s.cooldownTicks(), es, s.quality());
     }
+
+    /** 互換用: budget 引数は無視（clamp(ItemSpec) と同じ）。 */
+    public static ItemSpec clamp(ItemSpec s, int budget) { return clamp(s); }
 }

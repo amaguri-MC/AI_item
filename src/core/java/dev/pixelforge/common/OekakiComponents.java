@@ -24,6 +24,26 @@ public final class OekakiComponents {
 			.networkSynchronized(ByteBufCodecs.STRING_UTF8.map(ItemSpecJson::parse, ItemSpecJson::write))
 			.build());
 
+	/** 自由な色の絵（クリエイティブの色無制限モードで描いたもの）。ARGB 1024 個、アルファ 0 = 透明。
+	 *  これがあれば見た目はこちらを使う。DRAWING には一番近い染料色に変換した絵も必ず入れておく（ローカル判定・互換用）。 */
+	public static final DataComponentType<int[]> DRAWING_RGB = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("drawing_rgb"), DataComponentType.<int[]>builder()
+			.persistent(Codec.STRING.xmap(OekakiComponents::argbFromHex, OekakiComponents::argbToHex))
+			.networkSynchronized(net.minecraft.network.codec.StreamCodec.<net.minecraft.network.RegistryFriendlyByteBuf, int[]>of((buf, a) -> buf.writeVarIntArray(a), buf -> buf.readVarIntArray(2048)))
+			.build());
+
+	public static String argbToHex(int[] a) {
+		StringBuilder s = new StringBuilder(a.length * 8);
+		for (int x : a) s.append(String.format("%08x", x));
+		return s.toString();
+	}
+
+	public static int[] argbFromHex(String s) {
+		int[] a = new int[s.length() / 8];
+		for (int i = 0; i < a.length; i++) a[i] = (int) Long.parseLong(s.substring(i * 8, i * 8 + 8), 16);
+		return a;
+	}
+
 	public static Drawing drawing(byte[] b) { return Drawing.of(b); }
 
 	public static String toHex(byte[] b) {

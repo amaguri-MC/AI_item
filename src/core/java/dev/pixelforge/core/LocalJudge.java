@@ -15,7 +15,7 @@ public final class LocalJudge {
         Shape s = new Shape(d);
         Random rnd = new Random(seed * 0x9E3779B97F4A7C15L + d.hashCode());
         if (s.n == 0) {
-            return Balance.clamp(new ItemSpec(ItemKind.CHARM, "白紙のお札", "何も描かれていない、ただの紙切れ。", 0, 1.0, 10, 40, List.of()));
+            return Balance.clamp(new ItemSpec(ItemKind.CHARM, "白紙のお札", "何も描かれていない、ただの紙切れ。", 0, 1.0, 10, 40, List.of(), 0));
         }
         ItemKind kind = decideKind(s);
         int[] counts = new int[16];
@@ -60,7 +60,88 @@ public final class LocalJudge {
         boolean bow = kind == ItemKind.RANGED && s.looksBow();
         String name = makeName(kind, primary, bow, counts[order[0]] > 0 ? order[0] : -1, rnd);
         String desc = makeDesc(kind, effects);
-        return Balance.clamp(new ItemSpec(kind, name, desc, damage, speed, dur, cd, effects));
+        return Balance.clamp(new ItemSpec(kind, name, desc, damage, speed, dur, cd, effects, estimateQuality(d)));
+    }
+
+    // ---------- 上手さ（quality）の推定 ----------
+    public static final int MAX_LOCAL_QUALITY = 75;
+
+    /** 同系色の濃淡の並び（明暗の段）。 */
+    private static final int[][] FAMILIES = {
+            {Palette.BLACK, Palette.GRAY, Palette.LIGHT_GRAY, Palette.WHITE},
+            {Palette.BROWN, Palette.RED, Palette.ORANGE, Palette.YELLOW},
+            {Palette.RED, Palette.PINK, Palette.WHITE},
+            {Palette.PURPLE, Palette.MAGENTA, Palette.PINK},
+            {Palette.GREEN, Palette.LIME, Palette.YELLOW},
+            {Palette.BLUE, Palette.CYAN, Palette.LIGHT_BLUE, Palette.WHITE},
+            {Palette.BROWN, Palette.ORANGE, Palette.YELLOW},
+    };
+
+    /**
+     * 絵の測れる量から上手さ 0..75 を推定する（AI が使えない時の代用）。
+     * 画素数・色数・同系色の濃淡の段数・輪郭のまとまりで加点し、塗りつぶし過ぎ・ノイズ（隣と色がばらばら）は大きく減点する。
+     */
+    public static int estimateQuality(Drawing d) {
+        int n = 0;
+        int[] counts = new int[16];
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) { int c = d.get(x, y); if (c >= 0) { n++; counts[c]++; } }
+        if (n == 0) return 0;
+        int colors = 0;
+        for (int c : counts) if (c >= 3) colors++;
+        // 濃淡: 同系色のうち 3 画素以上使った色の数 − 1 の合計
+        int shade = 0;
+        for (int[] f : FAMILIES) { int k = 0; for (int c : f) if (counts[c] >= 3) k++; shade += Math.max(0, k - 1); }
+        shade = Math.min(4, shade);
+        // 隣り合う画素の色の変化（4近傍）と、最大の連結成分（8近傍）
+        int pairs = 0, diff = 0;
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+            int c = d.get(x, y);
+            if (c < 0) continue;
+            int r = d.get(x + 1, y), b = d.get(x, y + 1);
+            if (r >= 0) { pairs++; if (r != c) diff++; }
+            if (b >= 0) { pairs++; if (b != c) diff++; }
+        }
+        double t = diff / (double) n; // ノイズは約1.8、まとまった絵は1未満
+        boolean[][] seen = new boolean[N][N];
+        int largest = 0;
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+            if (d.get(x, y) < 0 || seen[y][x]) continue;
+            int size = 0; java.util.ArrayDeque<int[]> q = new java.util.ArrayDeque<>();
+            q.add(new int[]{x, y}); seen[y][x] = true;
+            while (!q.isEmpty()) {
+                int[] p = q.poll(); size++;
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                    int nx = p[0] + dx, ny = p[1] + dy;
+                    if (nx < 0 || ny < 0 || nx >= N || ny >= N || seen[ny][nx] || d.get(nx, ny) < 0) continue;
+                    seen[ny][nx] = true; q.add(new int[]{nx, ny});
+                }
+            }
+            largest = Math.max(largest, size);
+        }
+        // 同じ色の仲間が隣（8近傍）にいる画素の割合。点々のノイズは低い。
+        int withMate = 0;
+        for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+            int c = d.get(x, y);
+            if (c < 0) continue;
+            boolean mate = false;
+            for (int dy = -1; dy <= 1 && !mate; dy++) for (int dx = -1; dx <= 1; dx++)
+                if ((dx != 0 || dy != 0) && d.get(x + dx, y + dy) == c) { mate = true; break; }
+            if (mate) withMate++;
+        }
+        double mateFactor = Math.min(1.0, withMate / (double) n / 0.8);
+        mateFactor *= mateFactor;
+        double cohesion = largest / (double) n;
+        double coverage = n / (double) (N * N);
+
+        double score = Math.min(1.0, n / 150.0) * 15          // 手間（画素数）
+                + Math.min(5, colors) * 4                      // 色数
+                + shade * 7                                    // 濃淡の段数
+                + cohesion * 10;                               // 輪郭のまとまり
+        double fillFactor = coverage <= 0.5 ? 1.0 : Math.max(0.05, 1.0 - (coverage - 0.5) / 0.4);
+        double noiseFactor = t <= 0.7 ? 1.0 : Math.max(0.05, 1.0 - (t - 0.7) / 0.6);
+        // 単色は濃淡ゼロなので上限が低い。全体を 0.9 倍して 75 以下に収める。
+        int q = (int) Math.round(score * 0.9 * fillFactor * noiseFactor * mateFactor);
+        return Math.max(0, Math.min(MAX_LOCAL_QUALITY, q));
     }
 
     // ---------- 色 → 属性 ----------

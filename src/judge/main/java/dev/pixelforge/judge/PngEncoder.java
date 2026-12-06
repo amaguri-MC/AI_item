@@ -29,6 +29,21 @@ public final class PngEncoder {
 		return encodeRgb(w, w, rgb);
 	}
 
+	/** 自由な色の絵（ARGB、アルファ 128 未満は透明＝市松）を scale 倍にして PNG にする。 */
+	public static byte[] fromArgb(int[] argb, int size, int scale) {
+		int w = size * scale;
+		int[] rgb = new int[w * w];
+		for (int y = 0; y < w; y++) {
+			for (int x = 0; x < w; x++) {
+				int px = x / scale, py = y / scale;
+				int c = argb[py * size + px];
+				if ((c >>> 24) >= 128) rgb[y * w + x] = c & 0xFFFFFF;
+				else rgb[y * w + x] = ((px + py) & 1) == 0 ? EMPTY_A : EMPTY_B;
+			}
+		}
+		return encodeRgb(w, w, rgb);
+	}
+
 	/** rgb は 0xRRGGBB の w*h 個。 */
 	public static byte[] encodeRgb(int w, int h, int[] rgb) {
 		try {

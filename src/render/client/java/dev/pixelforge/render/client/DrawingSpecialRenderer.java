@@ -14,7 +14,7 @@ import org.joml.Vector3fc;
 import java.util.function.Consumer;
 
 /**
- * DRAWN_ITEM の見た目。ItemStack の DRAWING から動的テクスチャと押し出し形状を作り、
+ * DRAWN_ITEM の見た目。ItemStack の DRAWING_RGB（あれば優先）か DRAWING から動的テクスチャと押し出し形状を作り、
  * SubmitNodeCollector.submitCustomGeometry で描く（インベントリ・手・地面・額縁すべて同じ経路）。
  * 持ち方（display）は SpecialModelWrapper が土台モデル oekaki:item/drawn_item（親 minecraft:item/handheld）から取る。
  */
@@ -25,8 +25,10 @@ public final class DrawingSpecialRenderer implements SpecialModelRenderer<Drawin
 
 	@Override
 	public DrawingTextures.Handle extractArgument(ItemStack stack) {
-		byte[] px = stack == null ? null : stack.get(OekakiComponents.DRAWING);
-		return DrawingTextures.handle(px);
+		if (stack == null) return DrawingTextures.handle(null);
+		int[] argb = stack.get(OekakiComponents.DRAWING_RGB); // 契約 v2: 色無制限の絵があればそちらを優先
+		if (argb != null && !FallbackDrawing.isUnusableArgb(argb)) return DrawingTextures.handleArgb(argb);
+		return DrawingTextures.handle(stack.get(OekakiComponents.DRAWING));
 	}
 
 	@Override

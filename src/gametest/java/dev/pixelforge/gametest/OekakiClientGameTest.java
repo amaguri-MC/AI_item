@@ -157,12 +157,41 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(30);
 			context.takeScreenshot("08_dropped");
 
+			// 6b) サバイバルで色無制限の絵を送る → 拒否
+			int[] grad = new int[1024];
+			for (int y = 4; y < 28; y++) for (int x = 4; x < 28; x++) grad[y * 32 + x] = 0xFF000000 | ((x * 8) << 16) | ((y * 8) << 8) | 0x80;
+			Integer s0 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			context.waitTicks(110);
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawingRgb(grad, "")));
+			context.waitTicks(40);
+			Integer s1 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			log("rgb in survival -> %s", s1.equals(s0) ? "rejected OK" : "NG accepted");
+
 			// 7) クリエイティブのキャンバス（全色）
 			server.runCommand("gamemode creative @p");
 			server.runOnServer(s -> ServerPlayNetworking.send(s.getPlayerList().getPlayers().get(0), new OekakiPayloads.OpenCanvas(0xFFFF, true)));
 			context.waitTicks(20);
 			context.takeScreenshot("09_canvas_creative");
 			context.runOnClient(mc -> mc.gui.setScreen(null));
+
+			// 8) クリエで色無制限の絵を送る → DRAWING_RGB つきのアイテム
+			server.runCommand("clear @p");
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawingRgb(grad, "虹の盾")));
+			context.waitTicks(200);
+			String rgb = server.computeOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				StringBuilder b = new StringBuilder();
+				for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+					ItemStack st = p.getInventory().getItem(i);
+					if (st.has(OekakiComponents.SPEC)) b.append(st.get(OekakiComponents.SPEC).rank()).append(' ')
+						.append(st.getHoverName().getString()).append(" rgb=").append(st.has(OekakiComponents.DRAWING_RGB)).append("; ");
+				}
+				return b.toString();
+			});
+			log("rgb in creative: %s", rgb);
+			server.runOnServer(s -> s.getPlayerList().getPlayers().get(0).getInventory().setSelectedSlot(0));
+			context.waitTicks(20);
+			context.takeScreenshot("10_rgb_item");
 			log("done");
 		}
 	}

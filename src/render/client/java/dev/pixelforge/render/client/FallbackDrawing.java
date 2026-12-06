@@ -30,6 +30,13 @@ public final class FallbackDrawing {
 		return true;
 	}
 
+	/** ARGB 版が表示に使えないなら true（null・長さ違い・全部透明）。 */
+	public static boolean isUnusableArgb(int[] argb) {
+		if (argb == null || argb.length != Drawing.SIZE * Drawing.SIZE) return true;
+		for (int c : argb) if ((c >>> 24) >= 128) return false;
+		return true;
+	}
+
 	private static byte[] build() {
 		Drawing d = new Drawing();
 		// 紙: x 7..24, y 4..27。縁は薄い灰色（黒一色の縁取りにしない）

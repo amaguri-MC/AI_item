@@ -19,4 +19,19 @@ for y in range(256):
             if c != RGB[v]: bad += 1
         elif c not in (0xD8D8D8, 0xC8C8C8): bad += 1
 print("PNG 256x256 OK, mismatches:", bad)
+if bad: sys.exit(1)
+
+# ARGB 版
+im = Image.open(f"{d}/test_argb.png"); im.load()
+assert im.size == (256, 256) and im.mode == "RGB"
+vals = [int(x) for x in open(f"{d}/test_argb.txt").read().split()]
+bad = 0
+for y in range(256):
+    for x in range(256):
+        v = vals[(y // 8) * 32 + x // 8]
+        c = (lambda p: (p[0] << 16) | (p[1] << 8) | p[2])(im.getpixel((x, y)))
+        if (v >> 24) >= 128:
+            if c != v & 0xFFFFFF: bad += 1
+        elif c not in (0xD8D8D8, 0xC8C8C8): bad += 1
+print("ARGB PNG OK, mismatches:", bad)
 sys.exit(1 if bad else 0)

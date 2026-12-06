@@ -23,16 +23,33 @@ public final class DrawnGeometry {
 	public float get(int q, int i, int c) { return vertices[(q * 4 + i) * FLOATS_PER_VERTEX + c]; }
 	public float[] normal(int q) { return NORMALS[normals[q]]; }
 
+	/** 染料色番号の絵（-1=透明）から。 */
 	public static DrawnGeometry build(byte[] pixels) {
-		final int n = Drawing.SIZE;
 		Drawing d = Drawing.of(pixels);
+		boolean[] op = new boolean[Drawing.SIZE * Drawing.SIZE];
+		for (int i = 0; i < op.length; i++) op[i] = d.get(i % Drawing.SIZE, i / Drawing.SIZE) >= 0;
+		return fromMask(op);
+	}
+
+	/** ARGB の絵から。アルファ 128 以上を不透明とみなす（Drawing.fromArgb と同じ基準）。長さ不足は透明。 */
+	public static DrawnGeometry buildArgb(int[] argb) {
+		boolean[] op = new boolean[Drawing.SIZE * Drawing.SIZE];
+		if (argb != null) for (int i = 0; i < Math.min(op.length, argb.length); i++) op[i] = isOpaque(argb[i]);
+		return fromMask(op);
+	}
+
+	public static boolean isOpaque(int argb) { return (argb >>> 24) >= 128; }
+
+	private static DrawnGeometry fromMask(boolean[] op) {
+		final int n = Drawing.SIZE;
+		java.util.function.BiPredicate<Integer, Integer> clear = (x, y) -> x < 0 || y < 0 || x >= n || y >= n || !op[y * n + x];
 		int sides = 0;
 		for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
-			if (d.get(x, y) < 0) continue;
-			if (d.get(x - 1, y) < 0) sides++;
-			if (d.get(x + 1, y) < 0) sides++;
-			if (d.get(x, y - 1) < 0) sides++;
-			if (d.get(x, y + 1) < 0) sides++;
+			if (clear.test(x, y)) continue;
+			if (clear.test(x - 1, y)) sides++;
+			if (clear.test(x + 1, y)) sides++;
+			if (clear.test(x, y - 1)) sides++;
+			if (clear.test(x, y + 1)) sides++;
 		}
 		int quads = 2 + sides;
 		float[] v = new float[quads * 4 * FLOATS_PER_VERTEX];
@@ -43,17 +60,17 @@ public final class DrawnGeometry {
 		quad(v, nm, cur, 0, new float[][] {{0, 0, zf}, {1, 0, zf}, {1, 1, zf}, {0, 1, zf}}, -1, -1);
 		quad(v, nm, cur, 1, new float[][] {{0, 0, zb}, {0, 1, zb}, {1, 1, zb}, {1, 0, zb}}, -1, -1);
 		for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
-			if (d.get(x, y) < 0) continue;
+			if (clear.test(x, y)) continue;
 			float x0 = x / (float) n, x1 = (x + 1) / (float) n;
 			float yt = 1f - y / (float) n, yb = 1f - (y + 1) / (float) n;
 			float u = (x + 0.5f) / n, vv = (y + 0.5f) / n; // 側面はそのピクセルの色一色
-			if (d.get(x - 1, y) < 0)
+			if (clear.test(x - 1, y))
 				quad(v, nm, cur, 2, new float[][] {{x0, yb, zb}, {x0, yb, zf}, {x0, yt, zf}, {x0, yt, zb}}, u, vv);
-			if (d.get(x + 1, y) < 0)
+			if (clear.test(x + 1, y))
 				quad(v, nm, cur, 3, new float[][] {{x1, yb, zf}, {x1, yb, zb}, {x1, yt, zb}, {x1, yt, zf}}, u, vv);
-			if (d.get(x, y - 1) < 0)
+			if (clear.test(x, y - 1))
 				quad(v, nm, cur, 4, new float[][] {{x0, yt, zf}, {x1, yt, zf}, {x1, yt, zb}, {x0, yt, zb}}, u, vv);
-			if (d.get(x, y + 1) < 0)
+			if (clear.test(x, y + 1))
 				quad(v, nm, cur, 5, new float[][] {{x0, yb, zb}, {x1, yb, zb}, {x1, yb, zf}, {x0, yb, zf}}, u, vv);
 		}
 		return new DrawnGeometry(v, nm);

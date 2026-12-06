@@ -25,6 +25,15 @@ public final class OekakiPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/** C2S（canvas 担当が送る / judge 担当が受ける）: 色無制限モードの絵。argb は 1024 個（アルファ 0 = 透明）。クリエイティブ相当のときだけ受け付ける。 */
+	public record SubmitDrawingRgb(int[] argb, String hint) implements CustomPacketPayload {
+		public static final Type<SubmitDrawingRgb> TYPE = new Type<>(Oekaki.id("submit_drawing_rgb"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SubmitDrawingRgb> CODEC = StreamCodec.of(
+			(buf, p) -> { buf.writeVarIntArray(p.argb); buf.writeUtf(p.hint, 64); },
+			buf -> new SubmitDrawingRgb(buf.readVarIntArray(2048), buf.readUtf(64)));
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	/** S2C（judge 担当が送る / canvas 担当が受けて画面右上などに出す）: 鑑定の状況。state: 0=鑑定中 1=完成 2=失敗。text は日本語。 */
 	public record JudgeStatus(int state, String text) implements CustomPacketPayload {
 		public static final int JUDGING = 0, DONE = 1, FAILED = 2;
@@ -39,6 +48,7 @@ public final class OekakiPayloads {
 		PayloadTypeRegistry.clientboundPlay().register(OpenCanvas.TYPE, OpenCanvas.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SubmitDrawing.TYPE, SubmitDrawing.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(JudgeStatus.TYPE, JudgeStatus.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(SubmitDrawingRgb.TYPE, SubmitDrawingRgb.CODEC);
 	}
 
 	private OekakiPayloads() {}

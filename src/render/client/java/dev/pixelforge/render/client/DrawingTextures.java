@@ -4,7 +4,6 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.pixelforge.common.Oekaki;
 import dev.pixelforge.core.Drawing;
-import dev.pixelforge.core.Palette;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -20,7 +19,7 @@ import java.util.WeakHashMap;
 
 /**
  * 絵（1024 バイト）→ 32x32 の動的テクスチャ。
- * - 内容のハッシュ（64bit）でキャッシュ。同じ絵なら同じ Identifier（oekaki:dynamic/drawing_&lt;hex&gt;）。
+ * - 内容のハッシュ（64bit）でキャッシュ。同じ絵なら同じ Identifier（染料版 oekaki:dynamic/drawing_&lt;hex&gt;、ARGB 版 drawing_rgb_&lt;hex&gt;）。
  * - しばらく使われなかったものは TextureManager.release で解放（{@link #tick} を毎ティック呼ぶ）。切断時は全部解放。
  * - レンダースレッド以外から呼ばれたとき・作成に失敗したときは、リソースの「？」テクスチャを返す（落ちない）。
  */
@@ -43,35 +42,56 @@ public final class DrawingTextures {
 	}
 
 	private static final class Entry {
-		final byte[] pixels;
+		final int[] argb; // 正規化済み ARGB（衝突確認用）
 		final Handle handle;
 		long lastUsed;
-		Entry(byte[] pixels, Handle handle) { this.pixels = pixels; this.handle = handle; }
+		Entry(int[] argb, Handle handle) { this.argb = argb; this.handle = handle; }
 	}
 
 	private static final Map<Identifier, Entry> BY_ID = new HashMap<>();
-	/** 同じ配列インスタンス（アイテムのコンポーネント値）なら毎フレームのハッシュ計算を省く。キーは配列の同一性で比べられる。 */
-	private static final Map<byte[], Identifier> BY_ARRAY = new WeakHashMap<>();
+	/** 同じ配列インスタンス（byte[] / int[] のコンポーネント値）なら毎フレームのハッシュ計算を省く。配列は同一性で比べられる。 */
+	private static final Map<Object, Identifier> BY_ARRAY = new WeakHashMap<>();
 	private static Handle fallbackStatic;
 	private static int tickCounter;
 
 	/** 契約 API: 1024 バイトの絵 → 32x32 の動的テクスチャ。壊れた絵は「？」の絵になる。 */
 	public static Identifier get(byte[] pixels) { return handle(pixels).texture(); }
 
+	/** 契約 v2: ARGB 1024 個（アルファ 128 以上=不透明、未満=透明）→ 32x32 の動的テクスチャ。キーは drawing_rgb_&lt;hash&gt; で byte 版と別。 */
+	public static Identifier get(int[] argb) { return handleArgb(argb).texture(); }
+
 	/** テクスチャと押し出し形状。null・壊れた・空の絵は「？」の絵。 */
 	public static Handle handle(byte[] pixels) {
 		try {
 			if (FallbackDrawing.isUnusable(pixels)) return fallback();
-			Handle h = obtain(pixels);
+			if (!RenderSystem.isOnRenderThread()) return fallbackStatic();
+			Identifier known = BY_ARRAY.get(pixels);
+			Handle h = known != null ? touchKnown(known) : null;
+			if (h == null) h = obtain(PREFIX_DYE, Drawing.of(pixels).toArgb(), pixels);
 			return h != null ? h : fallback();
 		} catch (RuntimeException e) { // 何があっても落とさない
 			return fallbackStatic();
 		}
 	}
 
+	/** ARGB 版。null・長さ違い・全部透明は「？」の絵。 */
+	public static Handle handleArgb(int[] argb) {
+		try {
+			if (FallbackDrawing.isUnusableArgb(argb)) return fallback();
+			if (!RenderSystem.isOnRenderThread()) return fallbackStatic();
+			Identifier known = BY_ARRAY.get(argb);
+			Handle h = known != null ? touchKnown(known) : null;
+			if (h == null) h = obtain(PREFIX_RGB, normalizeArgb(argb), argb);
+			return h != null ? h : fallback();
+		} catch (RuntimeException e) {
+			return fallbackStatic();
+		}
+	}
+
 	/** 「？」の絵（動的テクスチャ。作れなければリソースの PNG）。 */
 	public static Handle fallback() {
-		Handle h = obtain(FallbackDrawing.pixels());
+		if (!RenderSystem.isOnRenderThread()) return fallbackStatic();
+		Handle h = obtain(PREFIX_DYE, Drawing.of(FallbackDrawing.pixels()).toArgb(), null);
 		return h != null ? h : fallbackStatic();
 	}
 
@@ -81,47 +101,56 @@ public final class DrawingTextures {
 		if (e != null) e.lastUsed = now();
 	}
 
-	private static Handle obtain(byte[] pixels) {
-		if (!RenderSystem.isOnRenderThread()) return null;
+	private static final String PREFIX_DYE = "dynamic/drawing_", PREFIX_RGB = "dynamic/drawing_rgb_";
+
+	/** アルファを 0 / 255 に丸める（半透明は扱わない）。 */
+	static int[] normalizeArgb(int[] argb) {
+		int[] out = new int[Drawing.SIZE * Drawing.SIZE];
+		for (int i = 0; i < Math.min(out.length, argb.length); i++)
+			out[i] = DrawnGeometry.isOpaque(argb[i]) ? (0xFF000000 | (argb[i] & 0xFFFFFF)) : 0;
+		return out;
+	}
+
+	private static Handle touchKnown(Identifier id) {
+		Entry e = BY_ID.get(id);
+		if (e == null) return null;
+		e.lastUsed = now();
+		return e.handle;
+	}
+
+	/** norm: 正規化済み ARGB 1024 個。source: 元の配列（同一性キャッシュ用、null 可）。 */
+	private static Handle obtain(String prefix, int[] norm, Object source) {
 		long t = now();
-		Identifier known = BY_ARRAY.get(pixels);
-		if (known != null) {
-			Entry e = BY_ID.get(known);
-			if (e != null) { e.lastUsed = t; return e.handle; }
-		}
-		byte[] norm = Drawing.of(pixels).toBytes();
 		long hash = hash64(norm);
 		for (int probe = 0; probe < 8; probe++) {
-			Identifier id = Oekaki.id("dynamic/drawing_" + String.format("%016x", hash + probe));
+			Identifier id = Oekaki.id(prefix + String.format("%016x", hash + probe));
 			Entry e = BY_ID.get(id);
 			if (e == null) {
 				e = create(id, norm);
 				if (e == null) return null;
 				BY_ID.put(id, e);
-			} else if (!Arrays.equals(e.pixels, norm)) {
+			} else if (!Arrays.equals(e.argb, norm)) {
 				continue; // ハッシュ衝突（まず起きない）→ 次の番号
 			}
 			e.lastUsed = t;
-			BY_ARRAY.put(pixels, id);
+			if (source != null) BY_ARRAY.put(source, id);
 			return e.handle;
 		}
 		return null;
 	}
 
-	private static Entry create(Identifier id, byte[] norm) {
+	private static Entry create(Identifier id, int[] norm) {
 		NativeImage img = null;
 		try {
 			img = new NativeImage(Drawing.SIZE, Drawing.SIZE, true);
-			for (int y = 0; y < Drawing.SIZE; y++) for (int x = 0; x < Drawing.SIZE; x++) {
-				int c = norm[y * Drawing.SIZE + x];
-				img.setPixel(x, y, c < 0 ? 0 : (0xFF000000 | Palette.RGB[c]));
-			}
+			for (int y = 0; y < Drawing.SIZE; y++) for (int x = 0; x < Drawing.SIZE; x++)
+				img.setPixel(x, y, norm[y * Drawing.SIZE + x]);
 			final String label = "oekaki drawing " + id.getPath();
 			DynamicTexture tex = new DynamicTexture(() -> label, img);
 			img = null; // 以後は DynamicTexture が持つ（close も向こう）
 			tex.upload();
 			textures().register(id, tex);
-			return new Entry(norm, new Handle(id, DrawnGeometry.build(norm)));
+			return new Entry(norm, new Handle(id, DrawnGeometry.buildArgb(norm)));
 		} catch (RuntimeException e) {
 			if (img != null) img.close();
 			return null;
@@ -174,10 +203,10 @@ public final class DrawingTextures {
 
 	private static long now() { return System.nanoTime() / 1_000_000L; }
 
-	/** FNV-1a 64bit。 */
-	static long hash64(byte[] b) {
+	/** FNV-1a 64bit（int を 4 バイトずつ）。 */
+	static long hash64(int[] a) {
 		long h = 0xcbf29ce484222325L;
-		for (byte x : b) { h ^= (x & 0xFF); h *= 0x100000001b3L; }
+		for (int x : a) for (int k = 0; k < 4; k++) { h ^= (x >>> (k * 8)) & 0xFF; h *= 0x100000001b3L; }
 		return h;
 	}
 }

@@ -5,8 +5,16 @@ import java.util.List;
 
 /** アイテム仕様。生成時に範囲へ丸める（budget は Balance.clamp が担当）。 */
 public record ItemSpec(ItemKind kind, String name, String description, int damage, double attackSpeed,
-                       int durability, int cooldownTicks, List<Effect> effects) {
-    public static final int NAME_MIN = 2, NAME_MAX = 12, DESC_MAX = 40, MAX_EFFECTS = 3;
+                       int durability, int cooldownTicks, List<Effect> effects, int quality) {
+    public static final int NAME_MIN = 2, NAME_MAX = 12, DESC_MAX = 40, MAX_EFFECTS = 3, DEFAULT_QUALITY = 30;
+
+    /** 旧8引数（quality=30 扱い）。 */
+    public ItemSpec(ItemKind kind, String name, String description, int damage, double attackSpeed,
+                    int durability, int cooldownTicks, List<Effect> effects) {
+        this(kind, name, description, damage, attackSpeed, durability, cooldownTicks, effects, DEFAULT_QUALITY);
+    }
+
+    public Rank rank() { return Rank.of(quality); }
 
     public ItemSpec {
         if (kind == null) throw new IllegalArgumentException("kind is null");
@@ -27,5 +35,6 @@ public record ItemSpec(ItemKind kind, String name, String description, int damag
             es.add(e);
         }
         effects = List.copyOf(es);
+        quality = Math.max(0, Math.min(100, quality));
     }
 }

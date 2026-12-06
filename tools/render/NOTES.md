@@ -74,3 +74,9 @@ apidump に無いもの（DFU/ライブラリ）:
   テストの絵（火のナイフ）は細い斜めの線なので、ほぼ見えなくなる。
 - 一人称（0006）・地面（0008）・ホットバーで同じ絵が出ているので、ItemDisplayContext ごとの分岐・submit 経路・変換行列に問題は無い（コードは全コンテキストで同じ経路で、display 以外の分岐は無い）。
 - 確かめ方: 三人称は横（またはななめ後ろ）から撮るか、塗りの多い絵にする。比べるならバニラの剣を反対の手に持たせて同じ角度で撮る。
+
+## 契約 v2（色無制限モード）対応
+- `DrawingSpecialRenderer.extractArgument`: `OekakiComponents.DRAWING_RGB` があって使える（長さ 1024・不透明 1 つ以上）ならそれ、無ければ従来の `DRAWING`。
+- `DrawingTextures.get(int[] argb)` / `handleArgb(int[])` を追加。アルファ 128 以上→255、未満→0 に丸めて（`Drawing.fromArgb` と同じ基準）テクスチャにする。
+  キーは `oekaki:dynamic/drawing_rgb_<hash>`、染料版は `drawing_<hash>` なので衝突しない。内部は両方とも正規化した ARGB で持ち、ハッシュ（FNV-1a 64bit）と衝突確認もそれで行う。
+- 押し出しの縁は `DrawnGeometry.buildArgb`（同じアルファ基準）で判定する。染料版も内部では ARGB に直してから同じ処理を通す。

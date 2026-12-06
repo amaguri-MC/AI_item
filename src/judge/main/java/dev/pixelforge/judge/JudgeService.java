@@ -3,6 +3,7 @@ package dev.pixelforge.judge;
 import dev.pixelforge.common.OekakiIds;
 import dev.pixelforge.common.OekakiPayloads.JudgeStatus;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawing;
+import dev.pixelforge.common.OekakiPayloads.SubmitDrawingRgb;
 import dev.pixelforge.colors.ColorUnlocks;
 import dev.pixelforge.core.Drawing;
 import dev.pixelforge.core.ItemSpec;
@@ -10,6 +11,7 @@ import dev.pixelforge.item.DrawnItemFactory;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -50,21 +52,8 @@ final class JudgeService {
 	}
 
 	static void onSubmit(ServerPlayer p, SubmitDrawing payload) {
-		MinecraftServer server = p.level().getServer();
-		UUID id = p.getUUID();
 		byte[] px = payload.pixels();
-
-		// 同時実行・連投
-		if (BUSY.containsKey(id)) { fail(p, "いま鑑定中だ。終わるまで待ってね"); return; }
-		long now = System.currentTimeMillis();
-		Long last = LAST_ACCEPTED.get(id);
-		if (last != null && now - last < COOLDOWN_MS) {
-			long wait = (COOLDOWN_MS - (now - last) + 999) / 1000;
-			fail(p, "続けては出せないよ。あと" + wait + "秒待ってね");
-			return;
-		}
-
-		// サイズ・色
+		if (!checkBusy(p)) return;
 		if (px == null || px.length != Drawing.SIZE * Drawing.SIZE) { fail(p, "絵のデータが正しくないよ"); return; }
 		boolean creative = ColorUnlocks.isCreativeLike(p);
 		int mask = ColorUnlocks.allowedMask(p);
@@ -73,28 +62,65 @@ final class JudgeService {
 			if (b < 0 || b > 15) { fail(p, "絵のデータが正しくないよ"); return; }
 			if (((mask >> b) & 1) == 0) { fail(p, "まだ使えない色が入っているよ"); return; }
 		}
+		byte[] copy = px.clone();
+		start(p, creative, payload.hint(),
+			() -> client.judgeAsync(copy, payload.hint() == null ? "" : payload.hint()),
+			(spec, author) -> DrawnItemFactory.create(spec, Drawing.of(copy), author));
+	}
 
+	/** 色無制限モード（クリエイティブ相当のみ）。 */
+	static void onSubmitRgb(ServerPlayer p, SubmitDrawingRgb payload) {
+		if (!ColorUnlocks.isCreativeLike(p)) { fail(p, "色無制限モードはクリエイティブだけだよ"); return; }
+		if (!checkBusy(p)) return;
+		int[] src = payload.argb();
+		if (src == null || src.length != Drawing.SIZE * Drawing.SIZE) { fail(p, "絵のデータが正しくないよ"); return; }
+		int[] argb = new int[src.length];
+		for (int i = 0; i < src.length; i++) // アルファは 0 か 255 に丸める（透明は 0）
+			argb[i] = (src[i] >>> 24) >= 128 ? (src[i] | 0xFF000000) : 0;
+		start(p, true, payload.hint(),
+			() -> client.judgeAsyncRgb(argb, payload.hint() == null ? "" : payload.hint()),
+			(spec, author) -> DrawnItemFactory.createRgb(spec, argb, author));
+	}
+
+	/** 同時実行・連投の検査。通れば true。 */
+	private static boolean checkBusy(ServerPlayer p) {
+		UUID id = p.getUUID();
+		if (BUSY.containsKey(id)) { fail(p, "いま鑑定中だ。終わるまで待ってね"); return false; }
+		long now = System.currentTimeMillis();
+		Long last = LAST_ACCEPTED.get(id);
+		if (last != null && now - last < COOLDOWN_MS) {
+			long wait = (COOLDOWN_MS - (now - last) + 999) / 1000;
+			fail(p, "続けては出せないよ。あと" + wait + "秒待ってね");
+			return false;
+		}
+		return true;
+	}
+
+	private interface Judge { CompletableFuture<ClaudeClient.JudgeResult> run(); }
+	private interface Maker { ItemStack make(ItemSpec spec, String author); }
+
+	private static void start(ServerPlayer p, boolean creative, String hint, Judge judge, Maker maker) {
+		MinecraftServer server = p.level().getServer();
+		UUID id = p.getUUID();
 		// 用紙（鑑定前に消費）
 		if (!creative && !consumePaper(p)) { fail(p, "お絵かき用紙が足りないよ"); return; }
 
 		Job job = new Job();
 		BUSY.put(id, job);
-		LAST_ACCEPTED.put(id, now);
+		LAST_ACCEPTED.put(id, System.currentTimeMillis());
 		send(p, JudgeStatus.JUDGING, "鑑定中…");
 
-		String hint = payload.hint() == null ? "" : payload.hint();
-		byte[] copy = px.clone();
 		String author = p.getName().getString();
-		client.judgeAsync(copy, hint).whenComplete((res, err) -> server.execute(() -> {
+		judge.run().whenComplete((res, err) -> server.execute(() -> {
 			try {
-				finish(server, id, job, creative, copy, author, res, err);
+				finish(server, id, job, creative, maker, author, res, err);
 			} catch (RuntimeException e) {
 				LOG.warn("judge finish failed: {}", e.toString());
 			}
 		}));
 	}
 
-	private static void finish(MinecraftServer server, UUID id, Job job, boolean creative, byte[] px, String author,
+	private static void finish(MinecraftServer server, UUID id, Job job, boolean creative, Maker maker, String author,
 							   ClaudeClient.JudgeResult res, Throwable err) {
 		if (BUSY.get(id) != job) return; // 抜けた（または状態が消えた）ので捨てる
 		BUSY.remove(id);
@@ -108,7 +134,7 @@ final class JudgeService {
 		ItemStack stack;
 		ItemSpec spec = res.spec();
 		try {
-			stack = DrawnItemFactory.create(spec, Drawing.of(px), author);
+			stack = maker.make(spec, author);
 		} catch (RuntimeException e) {
 			LOG.warn("DrawnItemFactory.create failed: {}", e.toString());
 			refund(p, creative);
@@ -116,9 +142,11 @@ final class JudgeService {
 			return;
 		}
 		p.getInventory().placeItemBackInInventory(stack); // 満杯なら足元に落ちる
-		String done = "「" + spec.name() + "」ができた！";
+		String rank = spec.rank().name();
+		LOG.info("judged: quality={} rank={} fallback={}", spec.quality(), rank, res.fallback());
+		String done = rank + "ランク『" + spec.name() + "』ができた！";
 		send(p, JudgeStatus.DONE, done);
-		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.done", spec.name()));
+		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.done", rank, spec.name()));
 		if (res.fallback()) p.sendSystemMessage(Component.translatable("oekaki.judge.chat.fallback"));
 	}
 

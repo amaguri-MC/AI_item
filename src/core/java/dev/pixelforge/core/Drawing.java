@@ -33,4 +33,20 @@ public final class Drawing {
 
     @Override public boolean equals(Object o) { return o instanceof Drawing d && Arrays.equals(px, d.px); }
     @Override public int hashCode() { return Arrays.hashCode(px); }
+
+    /** 自由な色の絵（ARGB 1024 個、アルファ 128 未満は透明）を、一番近い染料色の絵に変換する（ローカル判定・互換用）。 */
+    public static Drawing fromArgb(int[] argb) {
+        Drawing d = new Drawing();
+        if (argb == null) return d;
+        for (int i = 0; i < Math.min(argb.length, SIZE * SIZE); i++)
+            if ((argb[i] >>> 24) >= 128) d.set(i % SIZE, i / SIZE, Palette.nearest(argb[i] & 0xFFFFFF));
+        return d;
+    }
+
+    /** 染料の絵を ARGB に（透明は 0）。 */
+    public int[] toArgb() {
+        int[] out = new int[SIZE * SIZE];
+        for (int i = 0; i < out.length; i++) { int c = px[i]; out[i] = c < 0 ? 0 : 0xFF000000 | Palette.RGB[c]; }
+        return out;
+    }
 }

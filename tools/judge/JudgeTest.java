@@ -24,17 +24,24 @@ public class JudgeTest {
 		Files.write(out.resolve("test.png"), PngEncoder.fromDrawing(px, 32, 8));
 		Files.write(out.resolve("test.raw"), px);
 		check(true, "PNG written");
+		// ARGB 版: グラデーション＋透明（アルファ 0）
+		int[] argb = new int[1024];
+		for (int i = 0; i < 1024; i++) argb[i] = (i % 32 >= 28) ? 0 : 0xFF000000 | ((i % 32) * 8 << 16) | ((i / 32) * 8 << 8) | ((i * 7) & 0xFF);
+		Files.write(out.resolve("test_argb.png"), PngEncoder.fromArgb(argb, 32, 8));
+		StringBuilder as = new StringBuilder();
+		for (int v : argb) as.append(Integer.toUnsignedString(v)).append('\n');
+		Files.writeString(out.resolve("test_argb.txt"), as.toString());
 
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");
 
 		// --- リクエスト本文の形 ---
-		String body = ClaudeClient.buildRequestBody("claude-sonnet-5-5", PngEncoder.fromDrawing(px, 32, 8), "ひとこと\"", 6);
+		String body = ClaudeClient.buildRequestBody("claude-sonnet-5-5", PngEncoder.fromDrawing(px, 32, 8), "ひとこと\"");
 		Map<?, ?> m = (Map<?, ?>) JsonLite.parse(body);
 		check("claude-sonnet-5-5".equals(m.get("model")), "body.model");
 		check(m.get("max_tokens") instanceof Number, "body.max_tokens");
-		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("6") && s.contains("JSON"), "body.system");
+		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("JSON") && s.contains("quality") && s.contains("40前後") && s.contains("90以上") && s.contains("20未満") && s.contains("Dランク") && s.contains("Sランク"), "body.system");
 		List<?> msgs = (List<?>) m.get("messages");
 		Map<?, ?> msg = (Map<?, ?>) msgs.get(0);
 		List<?> content = (List<?>) msg.get("content");
@@ -57,7 +64,7 @@ public class JudgeTest {
 			if (md.equals("hang")) { try { Thread.sleep(8000); } catch (InterruptedException e) {} }
 			int code = md.equals("500") ? 500 : 200;
 			String resp = switch (md) {
-				case "ok" -> "{\"content\":[{\"type\":\"text\",\"text\":\"```json\\n{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える剣\\\",\\\"damage\\\":12,\\\"attackSpeed\\\":1.6,\\\"durability\\\":250,\\\"cooldownTicks\\\":0,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"POISON\\\",\\\"power\\\":3}]}\\n```\"}]}";
+				case "ok" -> "{\"content\":[{\"type\":\"text\",\"text\":\"```json\\n{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える剣\\\",\\\"quality\\\":30,\\\"damage\\\":12,\\\"attackSpeed\\\":1.6,\\\"durability\\\":250,\\\"cooldownTicks\\\":0,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"POISON\\\",\\\"power\\\":3}]}\\n```\"}]}";
 				case "garbage" -> "{\"content\":[{\"type\":\"text\",\"text\":\"ごめん、わからない\"}]}";
 				case "notjson" -> "<html>";
 				default -> "{\"error\":{}}";
@@ -74,7 +81,7 @@ public class JudgeTest {
 		Files.deleteIfExists(out.resolve("cfg/oekaki.json"));
 		cfg.load();
 		check(Files.exists(out.resolve("cfg/oekaki.json")), "config created");
-		check(cfg.model().equals("claude-sonnet-5-5") && cfg.budget() == 6 && cfg.timeoutSec() == 20, "config defaults");
+		check(cfg.model().equals("claude-sonnet-5-5") && cfg.timeoutSec() == 20, "config defaults");
 		ClaudeClient cl = new ClaudeClient(cfg, uri);
 
 		if (System.getenv("ANTHROPIC_API_KEY") == null) {
@@ -84,13 +91,19 @@ public class JudgeTest {
 		cfg.setApiKey("sk-test-123");
 		var r1 = cl.judgeAsync(px, "").get();
 		check(!r1.fallback() && "sk-test-123".equals(gotKey.get()) && "2023-06-01".equals(gotVer.get()), "ok: headers, AI result");
-		check(r1.spec().name().equals("炎の剣") && Balance.cost(r1.spec()) <= 6.0, "ok: parsed + clamped to budget (cost " + Balance.cost(r1.spec()) + ")");
+		check(r1.spec().name().equals("炎の剣") && r1.spec().quality() == 30 && r1.spec().rank() == Rank.C && Balance.cost(r1.spec()) <= Rank.C.budget(), "ok: quality parsed, clamped by rank (cost " + Balance.cost(r1.spec()) + ")");
 		check(gotBody.get().contains("\"image/png\""), "server received image block");
 		for (String md : new String[] {"500", "garbage", "notjson"}) {
 			mode.set(md);
 			var r = cl.judgeAsync(px, "").get();
 			check(r.fallback() && r.spec() != null, "failure '" + md + "' -> local");
 		}
+		// 色無制限（ARGB）: 画像ブロックが送られ、結果が返る
+		mode.set("ok");
+		var rr = cl.judgeAsyncRgb(argb, "").get();
+		check(!rr.fallback() && rr.spec().name().equals("炎の剣"), "rgb: AI result");
+		mode.set("500");
+		check(cl.judgeAsyncRgb(argb, "").get().fallback(), "rgb: failure -> local");
 		// 接続不能
 		var dead = new ClaudeClient(cfg, URI.create("http://127.0.0.1:1/v1/messages")).judgeAsync(px, "").get();
 		check(dead.fallback(), "connection refused -> local");

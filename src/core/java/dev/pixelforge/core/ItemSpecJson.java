@@ -45,7 +45,8 @@ public final class ItemSpecJson {
                 es.add(new Effect(t, (int) Math.round(num(em.get("power"), 1))));
             }
         }
-        return new ItemSpec(kind, name, desc, damage, speed, dur, cd, es);
+        int quality = (int) Math.round(num(m.get("quality"), ItemSpec.DEFAULT_QUALITY));
+        return new ItemSpec(kind, name, desc, damage, speed, dur, cd, es, quality);
     }
 
     private static double num(Object o, double def) {
@@ -70,7 +71,8 @@ public final class ItemSpecJson {
             if (i > 0) b.append(',');
             b.append("{\"type\":\"").append(e.type().name()).append("\",\"power\":").append(e.power()).append('}');
         }
-        return b.append("]}").toString();
+        b.append("],\"quality\":").append(s.quality());
+        return b.append('}').toString();
     }
 
     private static void str(StringBuilder b, String s) {

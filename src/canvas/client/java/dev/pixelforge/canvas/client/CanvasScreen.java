@@ -35,7 +35,9 @@ final class CanvasScreen extends Screen {
 	private int allowedMask;
 	private boolean creative;
 	private final CanvasDraft draft = CanvasDraft.CURRENT;
-	private EditBox hintBox;
+	private EditBox hintBox, hexBox;
+	private boolean hexGuard;
+	private int dragTarget;                 // 0=なし 1=彩度/明度の四角 2=色相バー
 
 	// 操作中の状態
 	private int dragButton = -1;            // 0=左 1=右 -1=なし
@@ -50,6 +52,8 @@ final class CanvasScreen extends Screen {
 	private int cs, cx, cy, S;
 	private int lx, lw, rx, rw, sw, rowH;
 	private int toolY, editY, palY, prevY, hintY, btnY, btnH;
+	private int modeY, contentY, sq, rc, svX, svY, hueX, hexY, recY;
+	private boolean modeToggle;
 
 	CanvasScreen(int allowedMask, boolean creative) {
 		super(Component.translatable("oekaki.canvas.title"));
@@ -66,9 +70,29 @@ final class CanvasScreen extends Screen {
 
 	private boolean allowed(int c) { return c >= 0 && c < 16 && (allowedMask & (1 << c)) != 0; }
 
+	/** 染料モードの色は、使える染料色に限る。サバイバルでは自由な色モードを使えない。 */
 	private void ensureColorAllowed() {
-		if (allowed(draft.color)) return;
-		for (int i = 0; i < 16; i++) if (allowed(i)) { draft.color = i; return; }
+		if (!creative) draft.freeMode = false;
+		if (draft.freeMode) return;
+		int di = CanvasDraft.dyeIndexOf(draft.color);
+		if (di >= 0 && allowed(di)) return;
+		int near = CanvasDraft.nearestDye(draft.color);
+		if (di < 0 && allowed(near)) { draft.setColor(CanvasDraft.dyeArgb(near)); return; }
+		for (int i = 0; i < 16; i++) if (allowed(i)) { draft.setColor(CanvasDraft.dyeArgb(i)); return; }
+	}
+
+	private void setFreeMode(boolean free) {
+		if (!creative) free = false;
+		draft.freeMode = free;
+		ensureColorAllowed();
+		syncHex();
+	}
+
+	private void syncHex() {
+		if (hexBox == null) return;
+		hexGuard = true;
+		hexBox.setValue(String.format("#%06X", draft.color & 0xFFFFFF));
+		hexGuard = false;
 	}
 
 	private static String t(String key) { return Component.translatable(key).getString(); }
@@ -85,6 +109,18 @@ final class CanvasScreen extends Screen {
 		hintBox.setHint(Component.translatable("oekaki.canvas.hint.empty"));
 		hintBox.setResponder(v -> draft.hint = v);
 		addWidget(hintBox);
+		hexBox = new EditBox(font, 0, 0, 60, 12, Component.translatable("oekaki.canvas.hex"));
+		hexBox.setBordered(false);
+		hexBox.setMaxLength(7);
+		hexBox.setTextColor(INK);
+		hexBox.setResponder(v -> {
+			if (hexGuard) return;
+			String h = v.startsWith("#") ? v.substring(1) : v;
+			if (h.length() != 6) return;
+			try { draft.setColor(Integer.parseInt(h, 16)); } catch (NumberFormatException ignored) { }
+		});
+		addWidget(hexBox);
+		syncHex();
 	}
 
 	@Override
@@ -142,12 +178,25 @@ final class CanvasScreen extends Screen {
 		cy = topH + Math.max(0, (availH - S) / 2) + 2;
 		lx = Math.max(2, cx - gap - lw);
 		rx = cx + S + gap;
-		toolY = Math.max(topH + 4, cy);
+		toolY = topH + 4;
 		editY = toolY + 11 + 5 * rowH + 8;
+		prevY = editY + 11 + 4 * rowH + 6;          // 等倍プレビューは左列の下
 		// 右列は右上のトースト（レシピ解禁など）を避けて少し下から始める
 		palY = Math.max(toolY, 36);
-		prevY = palY + 11 + 4 * (sw + 2) + 4;
-		hintY = prevY + 11 + 34;
+		modeToggle = creative;
+		modeY = palY;
+		contentY = palY + (modeToggle ? 13 : 11);
+		sq = Math.min(rw - 12, 4 * (sw + 2));
+		rc = Math.max(6, (rw - 7) / 8);
+		int dyeH = 4 * (sw + 2);
+		int freeH = sq + 3 + 16 + 3 + 2 * (rc + 1);
+		int contentH = creative ? Math.max(dyeH, freeH) : dyeH;
+		svX = rx;
+		svY = contentY;
+		hueX = rx + sq + 4;
+		hexY = svY + sq + 3;
+		recY = hexY + 16 + 3;
+		hintY = contentY + contentH + 6;
 		btnH = small ? 16 : 20;
 		btnY = hintY + 11 + 16;
 	}
@@ -172,7 +221,8 @@ final class CanvasScreen extends Screen {
 
 		drawCanvas(g, mx, my);
 		drawTools(g, f, mx, my);
-		drawPalette(g, f, mx, my);
+		drawColors(g, f, mx, my, partial);
+		drawPreview(g, f);
 		drawRight(g, f, mx, my, partial);
 		drawFooter(g, f);
 		StatusHud.draw(g, f, width);
@@ -188,10 +238,10 @@ final class CanvasScreen extends Screen {
 			int x = 0;
 			while (x < 32) {
 				int c = draft.get(x, y);
-				if (c < 0) { x++; continue; }
+				if ((c >>> 24) == 0) { x++; continue; }
 				int x2 = x + 1;
 				while (x2 < 32 && draft.get(x2, y) == c) x2++;
-				g.fill(cx + x * cs, cy + y * cs, cx + x2 * cs, cy + y * cs + cs, 0xFF000000 | Palette.RGB[c]);
+				g.fill(cx + x * cs, cy + y * cs, cx + x2 * cs, cy + y * cs + cs, c | 0xFF000000);
 				x = x2;
 			}
 		}
@@ -201,7 +251,7 @@ final class CanvasScreen extends Screen {
 			boolean erase = dragButton == 1 || draft.tool == TOOL_ERASER;
 			for (int[] p : CanvasDraft.linePoints(lineX, lineY, ex, ey)) {
 				int px = cx + p[0] * cs, py = cy + p[1] * cs;
-				g.fill(px, py, px + cs, py + cs, erase ? 0xAAFFFFFF : 0xFF000000 | Palette.RGB[draft.color]);
+				g.fill(px, py, px + cs, py + cs, erase ? 0xAAFFFFFF : draft.color);
 				if (erase) g.fill(px + 1, py + 1, px + cs - 1, py + cs - 1, 0x88FF5A96);
 			}
 		}
@@ -269,10 +319,28 @@ final class CanvasScreen extends Screen {
 		if (!key.isEmpty()) g.text(f, key, lx + lw - 3 - f.width(key), ty, enabled ? MUTED : FAINT, false);
 	}
 
-	private void drawPalette(GuiGraphicsExtractor g, Font f, int mx, int my) {
-		section(g, f, t("oekaki.canvas.colors"), rx, palY);
+	private void drawColors(GuiGraphicsExtractor g, Font f, int mx, int my, float partial) {
+		if (modeToggle) {
+			String a = t("oekaki.canvas.mode.dye"), b = t("oekaki.canvas.mode.free");
+			int wa = f.width(a), wb = f.width(b);
+			int ax = rx, bx = rx + wa + 12;
+			boolean fm = draft.freeMode;
+			g.text(f, a, ax, modeY, fm ? MUTED : INK, false);
+			g.text(f, b, bx, modeY, fm ? INK : MUTED, false);
+			g.fill(fm ? bx : ax, modeY + 10, (fm ? bx + wb : ax + wa), modeY + 11, PINK);     // 選択中の下線
+			g.fill(rx, modeY + 11, rx + rw, modeY + 12, RULE);
+		} else {
+			section(g, f, t("oekaki.canvas.colors"), rx, palY);
+		}
+		if (draft.freeMode) drawFree(g, f, mx, my, partial);
+		else drawDyes(g, f, mx, my);
+	}
+
+	private void drawDyes(GuiGraphicsExtractor g, Font f, int mx, int my) {
+		if (hexBox != null) { hexBox.visible = false; hexBox.active = false; }
+		int cur = CanvasDraft.dyeIndexOf(draft.color);
 		for (int i = 0; i < 16; i++) {
-			int x = rx + (i % 4) * (sw + 2), y = palY + 11 + (i / 4) * (sw + 2);
+			int x = rx + (i % 4) * (sw + 2), y = contentY + (i / 4) * (sw + 2);
 			int rgb = Palette.RGB[i];
 			boolean ok = allowed(i);
 			if (ok) {
@@ -281,18 +349,84 @@ final class CanvasScreen extends Screen {
 				g.fill(x, y, x + sw, y + sw, 0xFF000000 | dim(rgb));      // 使えない色は暗く＋鍵
 				drawLock(g, x, y);
 			}
-			if (ok && draft.color == i) {
-				g.fill(x - 2, y - 2, x + sw + 2, y - 1, PINK);
-				g.fill(x - 2, y + sw + 1, x + sw + 2, y + sw + 2, PINK);
-				g.fill(x - 2, y - 2, x - 1, y + sw + 2, PINK);
-				g.fill(x + sw + 1, y - 2, x + sw + 2, y + sw + 2, PINK);
-			}
+			if (ok && cur == i) frame(g, x, y, sw, PINK);
 			if (mx >= x && mx < x + sw && my >= y && my < y + sw) {
 				String name = t("oekaki.canvas.color." + Palette.NAMES[i]);
 				String tip = ok ? name : name + "：" + t("oekaki.canvas.locked");
 				int tx = Math.max(4, Math.min(mx, width - f.width(tip) - 24));   // 画面端で切れないよう内側に寄せる
 				int ty = Math.max(4, Math.min(my, height - 24));
 				g.setTooltipForNextFrame(f, Component.literal(tip), tx, ty);
+			}
+		}
+	}
+
+	private static void frame(GuiGraphicsExtractor g, int x, int y, int size, int col) {
+		g.fill(x - 2, y - 2, x + size + 2, y - 1, col);
+		g.fill(x - 2, y + size + 1, x + size + 2, y + size + 2, col);
+		g.fill(x - 2, y - 2, x - 1, y + size + 2, col);
+		g.fill(x + size + 1, y - 2, x + size + 2, y + size + 2, col);
+	}
+
+	/** 自由な色: 彩度/明度の四角・色相バー・16進入力・大きな見本・最近使った色。 */
+	private void drawFree(GuiGraphicsExtractor g, Font f, int mx, int my, float partial) {
+		// 彩度(横)/明度(縦)の四角: 列ごとに縦グラデーション
+		for (int i = 0; i < sq; i++) {
+			float sat = i / (float) (sq - 1);
+			int top = 0xFF000000 | CanvasDraft.hsvToRgb(draft.hue, sat, 1F);
+			g.fillGradient(svX + i, svY, svX + i + 1, svY + sq, top, 0xFF000000);
+		}
+		int mxp = svX + Math.round(draft.sat * (sq - 1)), myp = svY + Math.round((1F - draft.val) * (sq - 1));
+		g.fill(mxp - 2, myp - 2, mxp + 3, myp + 3, 0xFFFFFFFF);
+		g.fill(mxp - 1, myp - 1, mxp + 2, myp + 2, 0xFF000000 | draft.color);
+		// 色相バー（縦）
+		int seg = 6;
+		for (int k = 0; k < seg; k++) {
+			int y0 = svY + k * sq / seg, y1 = svY + (k + 1) * sq / seg;
+			g.fillGradient(hueX, y0, hueX + 8, y1, 0xFF000000 | CanvasDraft.hsvToRgb(k / (float) seg, 1F, 1F),
+				0xFF000000 | CanvasDraft.hsvToRgb((k + 1) / (float) seg, 1F, 1F));
+		}
+		int hy = svY + Math.round(draft.hue * (sq - 1));
+		g.fill(hueX - 2, hy - 1, hueX + 10, hy + 2, 0xFFFFFFFF);
+		g.fill(hueX - 1, hy, hueX + 9, hy + 1, INK);
+		// 大きな見本 + 16進入力欄
+		g.fill(rx - 1, hexY - 1, rx + 17, hexY + 15, RULE);
+		g.fill(rx, hexY, rx + 16, hexY + 14, 0xFF000000 | draft.color);
+		int bx = rx + 21;
+		hexBox.visible = true;
+		hexBox.active = true;
+		hexBox.setX(bx);
+		hexBox.setY(hexY + 3);
+		hexBox.setWidth(rw - 21);
+		hexBox.setHeight(10);
+		hexBox.extractRenderState(g, mx, my, partial);
+		g.fill(bx - 2, hexY + 14, rx + rw, hexY + 15, hexBox.isFocused() ? PINK : INK);
+		// 最近使った色 16 マス（8 x 2）
+		for (int i = 0; i < 16; i++) {
+			int x = rx + (i % 8) * (rc + 1), y = recY + (i / 8) * (rc + 1);
+			int c = draft.recent[i];
+			if (c == 0) { g.fill(x, y, x + rc, y + rc, 0xFFF0E4CC); continue; }
+			g.fill(x, y, x + rc, y + rc, c);
+			if (c == draft.color) frame(g, x, y, rc, PINK);
+		}
+	}
+
+	private void drawPreview(GuiGraphicsExtractor g, Font f) {
+		// 等倍プレビュー（絵の1マス = GUI の1px なので 32x32）。実際の色で描く
+		String label = t("oekaki.canvas.preview");
+		if (f.width(label) > lw) label = t("oekaki.canvas.preview.short");
+		section(g, f, label, lx, prevY);
+		int px = lx + 1, py = prevY + 11;
+		g.fill(px - 1, py - 1, px + 33, py + 33, RULE);
+		g.fill(px, py, px + 32, py + 32, CHECK_B);
+		for (int y = 0; y < 32; y++) {
+			int x = 0;
+			while (x < 32) {
+				int c = draft.get(x, y);
+				if ((c >>> 24) == 0) { x++; continue; }
+				int x2 = x + 1;
+				while (x2 < 32 && draft.get(x2, y) == c) x2++;
+				g.fill(px + x, py + y, px + x2, py + y + 1, c | 0xFF000000);
+				x = x2;
 			}
 		}
 	}
@@ -320,23 +454,6 @@ final class CanvasScreen extends Screen {
 	}
 
 	private void drawRight(GuiGraphicsExtractor g, Font f, int mx, int my, float partial) {
-		// 等倍プレビュー（絵の1マス = GUI の1pxなので 32x32）
-		section(g, f, t("oekaki.canvas.preview"), rx, prevY);
-		int px = rx, py = prevY + 11;
-		g.fill(px - 1, py - 1, px + 33, py + 33, RULE);
-		g.fill(px, py, px + 32, py + 32, CHECK_B);
-		for (int y = 0; y < 32; y++) {
-			int x = 0;
-			while (x < 32) {
-				int c = draft.get(x, y);
-				if (c < 0) { x++; continue; }
-				int x2 = x + 1;
-				while (x2 < 32 && draft.get(x2, y) == c) x2++;
-				g.fill(px + x, py + y, px + x2, py + y + 1, 0xFF000000 | Palette.RGB[c]);
-				x = x2;
-			}
-		}
-
 		// 名前ヒント（細い下線だけ）
 		section(g, f, t("oekaki.canvas.hint"), rx, hintY);
 		int ey = hintY + 11;
@@ -400,12 +517,33 @@ final class CanvasScreen extends Screen {
 				}
 				return true;
 			}
-			for (int i = 0; i < 16; i++) {
-				int x = rx + (i % 4) * (sw + 2), y = palY + 11 + (i / 4) * (sw + 2);
-				if (mx >= x && mx < x + sw && my >= y && my < y + sw) {
-					if (allowed(i)) { draft.color = i; click(); if (draft.tool == TOOL_ERASER || draft.tool == TOOL_PICKER) draft.tool = TOOL_PEN; }
-					else say(t("oekaki.canvas.color." + Palette.NAMES[i]) + "：" + t("oekaki.canvas.locked"));   // 使えない色は選べない
-					return true;
+			if (modeToggle && my >= modeY - 1 && my < modeY + 12 && mx >= rx && mx < rx + rw) {
+				int boundary = rx + font.width(t("oekaki.canvas.mode.dye")) + 6;
+				click();
+				setFreeMode(mx >= boundary);
+				return true;
+			}
+			if (draft.freeMode) {
+				if (mx >= svX && mx < svX + sq && my >= svY && my < svY + sq) { unfocusHint(); dragTarget = 1; pickSv(mx, my); return true; }
+				if (mx >= hueX - 2 && mx < hueX + 10 && my >= svY && my < svY + sq) { unfocusHint(); dragTarget = 2; pickHue(my); return true; }
+				for (int i = 0; i < 16; i++) {
+					int x = rx + (i % 8) * (rc + 1), y = recY + (i / 8) * (rc + 1);
+					if (mx >= x && mx < x + rc && my >= y && my < y + rc && draft.recent[i] != 0) {
+						click();
+						draft.setColor(draft.recent[i]);
+						syncHex();
+						toPenIfNeeded();
+						return true;
+					}
+				}
+			} else {
+				for (int i = 0; i < 16; i++) {
+					int x = rx + (i % 4) * (sw + 2), y = contentY + (i / 4) * (sw + 2);
+					if (mx >= x && mx < x + sw && my >= y && my < y + sw) {
+						if (allowed(i)) { draft.setColor(CanvasDraft.dyeArgb(i)); syncHex(); click(); toPenIfNeeded(); }
+						else say(t("oekaki.canvas.color." + Palette.NAMES[i]) + "：" + t("oekaki.canvas.locked"));   // 使えない色は選べない
+						return true;
+					}
 				}
 			}
 			if (mx >= rx && mx < rx + rw && my >= btnY && my < btnY + btnH) {
@@ -416,7 +554,28 @@ final class CanvasScreen extends Screen {
 		return super.mouseClicked(e, dbl);   // 名前ヒント欄など
 	}
 
-	private void unfocusHint() { if (hintBox != null) hintBox.setFocused(false); clearFocus(); }
+	private void unfocusHint() {
+		if (hintBox != null) hintBox.setFocused(false);
+		if (hexBox != null) hexBox.setFocused(false);
+		clearFocus();
+	}
+
+	private void toPenIfNeeded() { if (draft.tool == TOOL_ERASER || draft.tool == TOOL_PICKER) draft.tool = TOOL_PEN; }
+
+	private void pickSv(double mx, double my) {
+		float sat = (float) Math.max(0, Math.min(1, (mx - svX) / (sq - 1)));
+		float val = (float) Math.max(0, Math.min(1, 1 - (my - svY) / (sq - 1)));
+		draft.setHsv(draft.hue, sat, val);
+		syncHex();
+		toPenIfNeeded();
+	}
+
+	private void pickHue(double my) {
+		float h = (float) Math.max(0, Math.min(0.999, (my - svY) / (sq - 1)));
+		draft.setHsv(h, draft.sat, draft.val);
+		syncHex();
+		toPenIfNeeded();
+	}
 
 	private void selectTool(int i) {
 		click();
@@ -434,26 +593,35 @@ final class CanvasScreen extends Screen {
 				dragButton = -1;
 				if (button == 1) return;
 				int c = draft.get(x, y);
-				if (c < 0) return;
-				if (!allowed(c)) { say(t("oekaki.canvas.color." + Palette.NAMES[c]) + "：" + t("oekaki.canvas.locked")); return; }
-				draft.color = c;
+				if ((c >>> 24) == 0) return;
+				if (draft.freeMode) {
+					draft.setColor(c);          // 絵の実際の色を拾う
+				} else {
+					int di = CanvasDraft.nearestDye(c);   // 染料モードでは染料色に丸める
+					if (!allowed(di)) { say(t("oekaki.canvas.color." + Palette.NAMES[di]) + "：" + t("oekaki.canvas.locked")); return; }
+					draft.setColor(CanvasDraft.dyeArgb(di));
+				}
+				syncHex();
 				draft.tool = TOOL_PEN;
 				click();
 			}
 			case TOOL_FILL -> {
 				dragButton = -1;
-				int v = button == 1 ? -1 : draft.color;
+				int v = button == 1 ? 0 : draft.color;
+				if (v != 0 && draft.freeMode) draft.remember(v);
 				draft.apply(() -> draft.fill(x, y, v));
 			}
 			case TOOL_LINE -> {
 				draft.beginStroke();
+				if (!erase && draft.freeMode) draft.remember(draft.color);
 				lineX = x;
 				lineY = y;
 				lineActive = true;
 			}
 			default -> {   // ペン・消しゴム
 				draft.beginStroke();
-				draft.set(x, y, erase ? -1 : draft.color);
+				if (!erase && draft.freeMode) draft.remember(draft.color);
+				draft.set(x, y, erase ? 0 : draft.color);
 			}
 		}
 	}
@@ -463,10 +631,12 @@ final class CanvasScreen extends Screen {
 		layout();
 		lastMouseX = (int) e.x();
 		lastMouseY = (int) e.y();
+		if (dragTarget == 1) { pickSv(e.x(), e.y()); return true; }
+		if (dragTarget == 2) { pickHue(e.y()); return true; }
 		if (dragButton >= 0 && !lineActive && (draft.tool == TOOL_PEN || draft.tool == TOOL_ERASER)) {
 			int x = cellX(e.x()), y = cellY(e.y());
 			boolean erase = dragButton == 1 || draft.tool == TOOL_ERASER;
-			draft.line(lastX, lastY, x, y, erase ? -1 : draft.color);   // 速く動かしても途切れない
+			draft.line(lastX, lastY, x, y, erase ? 0 : draft.color);   // 速く動かしても途切れない
 			lastX = x;
 			lastY = y;
 			return true;
@@ -478,10 +648,11 @@ final class CanvasScreen extends Screen {
 	@Override
 	public boolean mouseReleased(MouseButtonEvent e) {
 		layout();
+		if (dragTarget != 0) { dragTarget = 0; return true; }
 		if (lineActive) {
 			int x = clampCell(cellX(e.x())), y = clampCell(cellY(e.y()));
 			boolean erase = dragButton == 1 || draft.tool == TOOL_ERASER;
-			draft.line(lineX, lineY, x, y, erase ? -1 : draft.color);
+			draft.line(lineX, lineY, x, y, erase ? 0 : draft.color);
 			draft.endStroke();
 			lineActive = false;
 			dragButton = -1;
@@ -497,7 +668,7 @@ final class CanvasScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent e) {
-		if (hintBox != null && hintBox.isFocused()) return super.keyPressed(e);   // 文字入力中は道具のキーを奪わない
+		if ((hintBox != null && hintBox.isFocused()) || (hexBox != null && hexBox.isFocused())) return super.keyPressed(e);   // 文字入力中は道具のキーを奪わない
 		int k = e.key();
 		if (e.hasControlDown() && (k == KEY_Z || k == KEY_Y)) {
 			if (k == KEY_Y || e.hasShiftDown()) draft.redo(); else draft.undo();
@@ -514,7 +685,7 @@ final class CanvasScreen extends Screen {
 	private void submit() {
 		if (draft.isEmpty()) { say(t("oekaki.canvas.error.empty")); return; }
 		// 送信前にもう一度、使えない色が混ざっていないか確かめる
-		List<Integer> bad = draft.disallowedColors(allowedMask);
+		List<Integer> bad = creative && !draft.allDyes() ? List.of() : draft.disallowedColors(allowedMask);
 		if (!bad.isEmpty()) {
 			List<String> names = new ArrayList<>();
 			for (int c : bad) names.add(t("oekaki.canvas.color." + Palette.NAMES[c]));
@@ -524,8 +695,13 @@ final class CanvasScreen extends Screen {
 		click();
 		draft.hint = draft.hint.length() > CanvasDraft.HINT_MAX ? draft.hint.substring(0, CanvasDraft.HINT_MAX) : draft.hint;
 		String hint = draft.hint.strip();
-		byte[] pixels = draft.takeForSubmit();   // 描きかけは消える（鑑定に失敗したら戻る）
-		ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(pixels, hint));
+		// 染料16色だけで描かれていれば従来の SubmitDrawing、それ以外の色があれば SubmitDrawingRgb（クリエイティブのみ）
+		boolean rgb = creative && !draft.allDyes();
+		byte[] dye = rgb ? null : draft.toDyeBytes();
+		int[] argb = rgb ? draft.toOpaqueArgb() : null;
+		draft.takeForSubmit();   // 描きかけは消える（鑑定に失敗したら戻る）
+		if (rgb) ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawingRgb(argb, hint));
+		else ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(dye, hint));
 		StatusHud.set(StatusHud.JUDGING, t("oekaki.canvas.judging"));
 		Minecraft.getInstance().gui.setScreen(null);
 	}
