@@ -30,7 +30,13 @@ public class CanvasClient implements ClientModInitializer {
 	 * mode: 0=アイテム 1=防具3D 2=防具展開図。slot: ArmorSlot の番号。armorTex: 128x64 ARGB（null 可）。
 	 */
 	public static void openForTest(boolean creative, int mode, int slot, int[] armorTex, double yaw, double pitch) {
+		openForTest(creative, mode, slot, armorTex, yaw, pitch, false);
+	}
+
+	/** apart: 腕・脚を離して表示。 */
+	public static void openForTest(boolean creative, int mode, int slot, int[] armorTex, double yaw, double pitch, boolean apart) {
 		CanvasDraft d = CanvasDraft.CURRENT;
+		d.apart = apart;
 		d.armorMode = mode != 0;
 		d.view3d = mode != 2;
 		d.slotIndex = Math.max(0, Math.min(3, slot));

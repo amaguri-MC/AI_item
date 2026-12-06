@@ -251,6 +251,14 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(true, 1, dev.pixelforge.core.ArmorSlot.CHEST.ordinal(), tex3c, 35, 25));
 			context.waitTicks(20);
 			context.takeScreenshot("14_armor3d_angle");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(true, 1, dev.pixelforge.core.ArmorSlot.CHEST.ordinal(), tex3c, 35, 25, true));
+			context.waitTicks(20);
+			context.takeScreenshot("14b_armor3d_apart");
+			int[] tex3l = dev.pixelforge.core.ArmorSkin.of(dev.pixelforge.core.ArmorSlot.LEGS, tex3).argb();
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(true, 1, dev.pixelforge.core.ArmorSlot.LEGS.ordinal(), tex3l, 20, -40, true));
+			context.waitTicks(20);
+			context.takeScreenshot("14c_armor3d_legs_apart_below");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(true, 1, dev.pixelforge.core.ArmorSlot.LEGS.ordinal(), tex3l, 0, 0, false));
 			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(false, 1, dev.pixelforge.core.ArmorSlot.HEAD.ordinal(), null, -30, 15));
 			context.waitTicks(20);
 			context.takeScreenshot("15_armor3d_head_survival_empty");

@@ -26,6 +26,8 @@ public final class Armor3D {
     /** 箱 1 つ（ワールド座標の最小・最大、テクスチャの u,v はバニラ 64x32 の単位）。 */
     private record Box(double x0, double y0, double z0, double x1, double y1, double z1, int u, int v, int w, int h, int d, boolean mirror) {
         Box inflate(double g) { return new Box(x0 - g, y0 - g, z0 - g, x1 + g, y1 + g, z1 + g, u, v, w, h, d, mirror); }
+        Box shiftX(double dx) { return new Box(x0 + dx, y0, z0, x1 + dx, y1, z1, u, v, w, h, d, mirror); }
+        Box shiftY(double dy) { return new Box(x0, y0 + dy, z0, x1, y1 + dy, z1, u, v, w, h, d, mirror); }
     }
 
     /** 面 1 枚: 原点 O（テクスチャ領域の左上の角）、U（テクスチャ +u 方向に面の幅ぶん）、V（+v 方向に高さぶん）、テクスチャ領域、陰影。 */
@@ -42,7 +44,8 @@ public final class Armor3D {
     private static final Box L_ARM = box(4, -12, -2, 4, 12, 4, 40, 16, true);
     private static final Box R_LEG = box(-3.9, -24, -2, 4, 12, 4, 0, 16, false);
     private static final Box L_LEG = box(-0.1, -24, -2, 4, 12, 4, 0, 16, true);
-    private static final Box[] MANNEQUIN = {HEAD, BODY, R_ARM, L_ARM, R_LEG, L_LEG};
+    /** 離すときの距離（モデルの画素）。膨らみ(片側1)を引いてもすき間が十分あり、斜めから内側の面が見える。 */
+    private static final double APART_ARM = 5, APART_LEG = 4;
 
     private static final int CHECK_A = 0xFFE4E4E4, CHECK_B = 0xFFCDCDCD, BODY_COLOR = 0xFF8C8C8C;
 
@@ -55,17 +58,25 @@ public final class Armor3D {
     // 作業用バッファ（サイズが変わったら作り直す）
     private float[] depth = new float[0];
 
-    public Armor3D(ArmorSlot slot) {
+    public Armor3D(ArmorSlot slot) { this(slot, false); }
+
+    /**
+     * apart=true: 腕と脚を体から離して表示する（くっついて隠れる内側の面＝腕の内側・体の側面・脚の内側にも塗れるように）。
+     * テクセルの対応は変わらない。着た姿には関係ない（表示だけ）。
+     */
+    public Armor3D(ArmorSlot slot, boolean apart) {
         this.slot = slot;
+        double arm = apart ? APART_ARM : 0, leg = apart ? APART_LEG : 0;
+        Box rArm = R_ARM.shiftX(-arm), lArm = L_ARM.shiftX(arm), rLeg = R_LEG.shiftX(-leg).shiftY(-leg), lLeg = L_LEG.shiftX(leg).shiftY(-leg); // 脚は下にも離す（腰の下面・脚の上面のため）
         List<Box> armor = new ArrayList<>();
         switch (slot) {
             case HEAD -> armor.add(HEAD.inflate(1.0));
-            case CHEST -> { armor.add(BODY.inflate(1.0)); armor.add(R_ARM.inflate(1.0)); armor.add(L_ARM.inflate(1.0)); }
-            case LEGS -> { armor.add(BODY.inflate(0.5)); armor.add(R_LEG.inflate(0.5)); armor.add(L_LEG.inflate(0.5)); }
-            case FEET -> { armor.add(R_LEG.inflate(1.0)); armor.add(L_LEG.inflate(1.0)); }
+            case CHEST -> { armor.add(BODY.inflate(1.0)); armor.add(rArm.inflate(1.0)); armor.add(lArm.inflate(1.0)); }
+            case LEGS -> { armor.add(BODY.inflate(0.5)); armor.add(rLeg.inflate(0.5)); armor.add(lLeg.inflate(0.5)); }
+            case FEET -> { armor.add(rLeg.inflate(1.0)); armor.add(lLeg.inflate(1.0)); }
         }
         for (Box b : armor) addFaces(b, armorFaces);
-        for (Box b : MANNEQUIN) addFaces(b, bodyFaces);
+        for (Box b : new Box[] {HEAD, BODY, rArm, lArm, rLeg, lLeg}) addFaces(b, bodyFaces);
         // 部位全体を囲む球（どの向きでも収まる）
         double mx0 = 1e9, my0 = 1e9, mz0 = 1e9, mx1 = -1e9, my1 = -1e9, mz1 = -1e9;
         for (Box b : armor) {
@@ -189,6 +200,9 @@ public final class Armor3D {
         add(out, b, new double[]{b.x0, b.y1, b.z0}, right, toFront, u + d, v, w, d, 1.0);
         // 下: 左上 = (x0, 下, 後)、v は正面へ
         add(out, b, new double[]{b.x0, b.y0, b.z0}, right, toFront, u + d + w, v, w, d, 0.5);
+        // 下の面は上の面と同じ軸の取り方なので V×U が上を向いてしまう → 外向き（下）に直す（直さないと下から見えない）
+        double[] nb = out.get(out.size() - 1).normal();
+        nb[0] = -nb[0]; nb[1] = -nb[1]; nb[2] = -nb[2];
     }
 
     private static void add(List<Face> out, Box b, double[] o, double[] uv, double[] vv, int tx, int ty, int tw, int th, double shade) {

@@ -26,12 +26,12 @@ final class Armor3DView {
 	private int[] out, pick, shown;
 	private int lastHash, lastHover = -2;
 	private double lastYaw, lastPitch, lastZoom;
-	private boolean lastBody, dirty = true;
+	private boolean lastBody, lastApart, dirty = true;
 
 	/** 状態が変わっていれば描き直してテクスチャを更新する。hover = カーソル下のテクセル番号（無ければ -1）。 */
-	void sync(ArmorSlot s, int size, int[] texels, double yaw, double pitch, double zoom, boolean body, int hover) {
+	void sync(ArmorSlot s, int size, int[] texels, double yaw, double pitch, double zoom, boolean body, boolean apart, int hover) {
 		int want = Math.max(32, Math.min(384, size));
-		if (engine == null || s != slot) { engine = new Armor3D(s); slot = s; dirty = true; }
+		if (engine == null || s != slot || apart != lastApart) { engine = new Armor3D(s, apart); slot = s; lastApart = apart; dirty = true; }   // 切替で作り直す
 		if (tex == null || want != n) { allocate(want); dirty = true; }
 		if (tex == null) return;
 		int h = Arrays.hashCode(texels);

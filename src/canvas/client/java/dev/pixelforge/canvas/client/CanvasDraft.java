@@ -139,6 +139,7 @@ final class CanvasDraft {
 	boolean armorMode = false;
 	boolean view3d = true;               // 防具は既定で3D表示（false なら展開図）
 	double yaw = 25, pitch = 10, zoom = 1;   // 3D の視点
+	boolean apart = false;               // 腕・脚を離して表示（頭では無効）
 	boolean body = true;                 // マネキン表示
 	int slotIndex = 0;
 

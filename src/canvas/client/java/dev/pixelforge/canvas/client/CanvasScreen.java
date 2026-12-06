@@ -66,7 +66,7 @@ final class CanvasScreen extends Screen {
 	private final Armor3DView view3 = new Armor3DView();
 	private boolean rotating;
 	private int vx, vy, V, ctlY;
-	private final int[] ctlX = new int[4], ctlW = new int[4];   // 0=3D 1=展開図 2=正面に戻す 3=マネキン
+	private final int[] ctlX = new int[5], ctlW = new int[5];   // 0=3D 1=展開図 2=正面に戻す 3=マネキン 4=パーツを離す/くっつける
 	private int aw, ah;                    // 防具の展開図を置く領域の大きさ
 
 	CanvasScreen(int allowedMask, boolean creative) {
@@ -240,10 +240,9 @@ final class CanvasScreen extends Screen {
 			V = Math.min(aw, ah);
 			vx = cx + (aw - V) / 2;
 			vy = cy;
-			String[] labs = {t("oekaki.canvas.view.3d"), t("oekaki.canvas.view.flat"), t("oekaki.canvas.view.reset"),
-				t(draft.body ? "oekaki.canvas.view.body.on" : "oekaki.canvas.view.body.off")};
+			String[] labs = ctlLabels();
 			int x = cx;
-			for (int i = 0; i < 4; i++) { ctlX[i] = x; ctlW[i] = f.width(labs[i]); x += ctlW[i] + (i == 1 ? 18 : 10); }
+			for (int i = 0; i < 5; i++) { ctlX[i] = x; ctlW[i] = f.width(labs[i]); x += ctlW[i] + (i == 1 ? 16 : 8); }
 		}
 	}
 
@@ -321,6 +320,19 @@ final class CanvasScreen extends Screen {
 		if (draft.armorMode && lockP != null) return Math.max(lockP.face().y(), Math.min(lockP.face().y() + lockP.face().h() - 1, v));
 		return clampCell(v);
 	}
+
+	/** 下の操作の行の文字。幅に収まらなければ短い言い方にする。 */
+	private String[] ctlLabels() {
+		String apart = t(draft.apart ? "oekaki.canvas.view.join" : "oekaki.canvas.view.apart");
+		String[] full = {t("oekaki.canvas.view.3d"), t("oekaki.canvas.view.flat"), t("oekaki.canvas.view.reset"), t("oekaki.canvas.view.body"), apart};
+		int w = 16 + 24;
+		for (String x : full) w += font.width(x);
+		if (!draft.view3d || w <= aw) return full;
+		return new String[] {full[0], full[1], t("oekaki.canvas.view.reset.short"), full[3],
+			t(draft.apart ? "oekaki.canvas.view.join.short" : "oekaki.canvas.view.apart.short")};
+	}
+
+	private boolean apartOk() { return draft.slot() != ArmorSlot.HEAD; }
 
 	private boolean is3d() { return draft.armorMode && draft.view3d; }
 
@@ -420,15 +432,15 @@ final class CanvasScreen extends Screen {
 		}
 		g.fill(cx, cy - 3, cx + aw, cy - 2, RULE);
 		boolean v3 = draft.view3d;
-		String[] labs = {t("oekaki.canvas.view.3d"), t("oekaki.canvas.view.flat"), t("oekaki.canvas.view.reset"),
-			t(draft.body ? "oekaki.canvas.view.body.on" : "oekaki.canvas.view.body.off")};
-		for (int i = 0; i < 4; i++) {
+		String[] labs = ctlLabels();
+		for (int i = 0; i < 5; i++) {
 			if (i >= 2 && !v3) break;
-			boolean sel = (i == 0 && v3) || (i == 1 && !v3);
-			boolean hov = my >= ctlY - 1 && my < ctlY + 11 && mx >= ctlX[i] && mx < ctlX[i] + ctlW[i];
-			int col = sel ? INK : hov ? PINK : MUTED;
+			boolean on = (i == 0 && v3) || (i == 1 && !v3) || (i == 3 && draft.body) || (i == 4 && draft.apart && apartOk());
+			boolean en = !(i == 4 && !apartOk());           // 頭では離せない
+			boolean hov = en && my >= ctlY - 1 && my < ctlY + 11 && mx >= ctlX[i] && mx < ctlX[i] + ctlW[i];
+			int col = !en ? FAINT : on ? INK : hov ? PINK : MUTED;
 			g.text(f, labs[i], ctlX[i], ctlY, col, false);
-			if (sel) g.fill(ctlX[i], ctlY + 10, ctlX[i] + ctlW[i], ctlY + 11, PINK);
+			if (on && i != 4) g.fill(ctlX[i], ctlY + 10, ctlX[i] + ctlW[i], ctlY + 11, PINK);
 		}
 		g.fill(cx, ctlY - 2, cx + aw, ctlY - 1, RULE);
 	}
@@ -437,7 +449,7 @@ final class CanvasScreen extends Screen {
 	private void drawArmor3D(GuiGraphicsExtractor g, int mx, int my) {
 		int hover = rotating ? -1 : view3.pickAt(mx, my, vx, vy, V);
 		if (hover >= 0 && !draft.cur().ok(hover & 127, hover >> 7)) hover = -1;
-		view3.sync(draft.slot(), V, draft.cur().px, draft.yaw, draft.pitch, draft.zoom, draft.body, hover);
+		view3.sync(draft.slot(), V, draft.cur().px, draft.yaw, draft.pitch, draft.zoom, draft.body, draft.apart && apartOk(), hover);
 		g.fill(vx, vy, vx + V, vy + V, 0xFFFFFBEF);
 		view3.draw(g, vx, vy, V);
 		g.fill(vx - 1, vy - 1, vx + V + 1, vy, INK);
@@ -804,13 +816,14 @@ final class CanvasScreen extends Screen {
 		lastMouseX = (int) mx;
 		lastMouseY = (int) my;
 		if (b == 0 && draft.armorMode && my >= ctlY - 1 && my < ctlY + 11) {   // 「3D / 展開図」「正面に戻す」「マネキン」
-			for (int i = 0; i < (draft.view3d ? 4 : 2); i++) {
+			for (int i = 0; i < (draft.view3d ? 5 : 2); i++) {
 				if (mx < ctlX[i] - 2 || mx >= ctlX[i] + ctlW[i] + 2) continue;
 				switch (i) {
 					case 0 -> setView3d(true);
 					case 1 -> setView3d(false);
 					case 2 -> { click(); draft.yaw = 0; draft.pitch = 0; draft.zoom = 1; }
-					default -> { click(); draft.body = !draft.body; }
+					case 3 -> { click(); draft.body = !draft.body; }
+					default -> { if (apartOk()) { click(); draft.apart = !draft.apart; } }
 				}
 				return true;
 			}
