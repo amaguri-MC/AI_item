@@ -3,6 +3,7 @@ package dev.pixelforge.render.client;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.pixelforge.common.Oekaki;
+import dev.pixelforge.core.ArmorSkin;
 import dev.pixelforge.core.Drawing;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -49,7 +50,7 @@ public final class DrawingTextures {
 	}
 
 	private static final Map<Identifier, Entry> BY_ID = new HashMap<>();
-	/** 同じ配列インスタンス（byte[] / int[] のコンポーネント値）なら毎フレームのハッシュ計算を省く。配列は同一性で比べられる。 */
+	/** 同じ配列インスタンス（byte[] / int[] のコンポーネント値。ArmorSkin は中身の等しさ）なら毎フレームのハッシュ計算を省く。配列は同一性で比べられる。 */
 	private static final Map<Object, Identifier> BY_ARRAY = new WeakHashMap<>();
 	private static Handle fallbackStatic;
 	private static int tickCounter;
@@ -59,6 +60,26 @@ public final class DrawingTextures {
 
 	/** 契約 v2: ARGB 1024 個（アルファ 128 以上=不透明、未満=透明）→ 32x32 の動的テクスチャ。キーは drawing_rgb_&lt;hash&gt; で byte 版と別。 */
 	public static Identifier get(int[] argb) { return handleArgb(argb).texture(); }
+
+	/**
+	 * 契約 v4: 防具の絵 → 128x64 の動的テクスチャ（バニラ防具テクスチャの 2 倍、UV は同じ割合）。キーは armor_&lt;部位&gt;_&lt;hash&gt;。
+	 * null・何も塗っていない・レンダースレッド外・作成失敗は null（呼び出し側は何も描かない＝透明）。
+	 */
+	public static Identifier get(ArmorSkin skin) {
+		try {
+			if (skin == null || skin.paintedCount() == 0 || !RenderSystem.isOnRenderThread()) return null;
+			Identifier known = BY_ARRAY.get(skin); // ArmorSkin の equals/hashCode は中身で比べる
+			Handle h = known != null ? touchKnown(known) : null;
+			if (h == null) {
+				int[] norm = skin.argb(); // of() で部位外は透明・アルファは 0/255 に丸め済み
+				String prefix = "dynamic/armor_" + skin.slot().name().toLowerCase(java.util.Locale.ROOT) + "_";
+				h = obtain(prefix, norm, skin, ArmorSkin.W, ArmorSkin.H, false);
+			}
+			return h != null ? h.texture() : null;
+		} catch (RuntimeException e) {
+			return null;
+		}
+	}
 
 	/** テクスチャと押し出し形状。null・壊れた・空の絵は「？」の絵。 */
 	public static Handle handle(byte[] pixels) {
@@ -119,14 +140,16 @@ public final class DrawingTextures {
 	}
 
 	/** norm: 正規化済み ARGB 1024 個。source: 元の配列（同一性キャッシュ用、null 可）。 */
-	private static Handle obtain(String prefix, int[] norm, Object source) {
+	private static Handle obtain(String prefix, int[] norm, Object source) { return obtain(prefix, norm, source, Drawing.SIZE, Drawing.SIZE, true); }
+
+	private static Handle obtain(String prefix, int[] norm, Object source, int w, int h, boolean geometry) {
 		long t = now();
 		long hash = hash64(norm);
 		for (int probe = 0; probe < 8; probe++) {
 			Identifier id = Oekaki.id(prefix + String.format("%016x", hash + probe));
 			Entry e = BY_ID.get(id);
 			if (e == null) {
-				e = create(id, norm);
+				e = create(id, norm, w, h, geometry);
 				if (e == null) return null;
 				BY_ID.put(id, e);
 			} else if (!Arrays.equals(e.argb, norm)) {
@@ -139,18 +162,18 @@ public final class DrawingTextures {
 		return null;
 	}
 
-	private static Entry create(Identifier id, int[] norm) {
+	private static Entry create(Identifier id, int[] norm, int w, int h, boolean geometry) {
 		NativeImage img = null;
 		try {
-			img = new NativeImage(Drawing.SIZE, Drawing.SIZE, true);
-			for (int y = 0; y < Drawing.SIZE; y++) for (int x = 0; x < Drawing.SIZE; x++)
-				img.setPixel(x, y, norm[y * Drawing.SIZE + x]);
+			img = new NativeImage(w, h, true);
+			for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+				img.setPixel(x, y, norm[y * w + x]);
 			final String label = "oekaki drawing " + id.getPath();
 			DynamicTexture tex = new DynamicTexture(() -> label, img);
 			img = null; // 以後は DynamicTexture が持つ（close も向こう）
 			tex.upload();
 			textures().register(id, tex);
-			return new Entry(norm, new Handle(id, DrawnGeometry.buildArgb(norm)));
+			return new Entry(norm, new Handle(id, geometry ? DrawnGeometry.buildArgb(norm) : null));
 		} catch (RuntimeException e) {
 			if (img != null) img.close();
 			return null;

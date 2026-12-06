@@ -32,6 +32,19 @@ public class JudgeTest {
 		for (int v : argb) as.append(Integer.toUnsignedString(v)).append('\n');
 		Files.writeString(out.resolve("test_argb.txt"), as.toString());
 
+		// --- 防具の展開図 PNG（4 部位）---
+		for (ArmorSlot sl : ArmorSlot.values()) {
+			int[] ar = new int[ArmorSkin.W * ArmorSkin.H];
+			for (int y = 0; y < ArmorSkin.H; y++) for (int x = 0; x < ArmorSkin.W; x++)
+				if (sl.paintable(x, y) && (x + 2 * y) % 5 != 0) ar[y * ArmorSkin.W + x] = 0xFF000000 | ((x * 2) << 16) | ((y * 3) << 8) | ((x * y) & 0xFF);
+			ArmorSkin sk = ArmorSkin.of(sl, ar);
+			Files.write(out.resolve("armor_" + sl.name() + ".png"), PngEncoder.fromArmor(sk, 4));
+			Files.write(out.resolve("armor_" + sl.name() + ".txt"), java.util.Arrays.toString(sk.argb()).getBytes(StandardCharsets.UTF_8));
+		}
+		String abody = ClaudeClient.buildRequestBody("m", new byte[200], "", ArmorSlot.HEAD);
+		check(abody.contains("防具（部位: 頭）。展開図") && abody.contains("ARMOR") && abody.contains("反撃"), "armor request text + system");
+		check(!ClaudeClient.systemPrompt().contains("防具モード"), "normal system has no armor section");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");
@@ -65,6 +78,7 @@ public class JudgeTest {
 			int code = md.equals("500") ? 500 : 200;
 			String resp = switch (md) {
 				case "ok" -> "{\"content\":[{\"type\":\"text\",\"text\":\"```json\\n{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える剣\\\",\\\"quality\\\":30,\\\"damage\\\":12,\\\"attackSpeed\\\":1.6,\\\"durability\\\":250,\\\"cooldownTicks\\\":0,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"POISON\\\",\\\"power\\\":3}]}\\n```\"}]}";
+				case "armorkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"ARMOR\\\",\\\"name\\\":\\\"鉄の鎧\\\",\\\"description\\\":\\\"硬い\\\",\\\"quality\\\":50,\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
 				case "garbage" -> "{\"content\":[{\"type\":\"text\",\"text\":\"ごめん、わからない\"}]}";
 				case "notjson" -> "<html>";
 				default -> "{\"error\":{}}";
@@ -98,6 +112,19 @@ public class JudgeTest {
 			var r = cl.judgeAsync(px, "").get();
 			check(r.fallback() && r.spec() != null, "failure '" + md + "' -> local");
 		}
+		// 防具: AI が MELEE/damage 12 を返しても ARMOR・damage 0 に直る。通常の絵で ARMOR が返れば CHARM
+		mode.set("ok");
+		ArmorSkin skin = ArmorSkin.of(ArmorSlot.CHEST, new int[ArmorSkin.W * ArmorSkin.H]);
+		var ra = cl.judgeArmorAsync(skin, "").get();
+		check(!ra.fallback() && ra.spec().kind() == ItemKind.ARMOR && ra.spec().damage() == 0, "armor: forced ARMOR, damage 0");
+		check(gotBody.get().contains("部位: 胴"), "armor: slot in request");
+		mode.set("armorkind");
+		var rc = cl.judgeAsync(px, "").get();
+		check(!rc.fallback() && rc.spec().kind() == ItemKind.CHARM, "normal: ARMOR -> CHARM");
+		mode.set("500");
+		var rf = cl.judgeArmorAsync(skin, "").get();
+		check(rf.fallback() && rf.spec().kind() == ItemKind.ARMOR, "armor: failure -> judgeArmor");
+		mode.set("ok");
 		// 色無制限（ARGB）: 画像ブロックが送られ、結果が返る
 		mode.set("ok");
 		var rr = cl.judgeAsyncRgb(argb, "").get();

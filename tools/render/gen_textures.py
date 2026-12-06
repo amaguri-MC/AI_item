@@ -42,6 +42,13 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     img.save(OUT)
     print("wrote", OUT)
+    # 防具の層テクスチャ（透明 128x64）。着た姿は Mixin が動的テクスチャで描くので、これは Mixin が効かないときに
+    # 紫黒の欠けテクスチャを出さないための保険。
+    for layer in ("humanoid", "humanoid_leggings"):
+        p = os.path.join(ROOT, f"src/render/main/resources/assets/oekaki/textures/entity/equipment/{layer}/drawn_armor.png")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        Image.new("RGBA", (128, 64), (0, 0, 0, 0)).save(p)
+        print("wrote", p)
 
 if __name__ == "__main__":
     main()

@@ -1,6 +1,7 @@
 package dev.pixelforge.judge;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.pixelforge.common.OekakiPayloads.SubmitArmor;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawing;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawingRgb;
 import net.fabricmc.api.ModInitializer;
@@ -23,6 +24,8 @@ public final class JudgeMod implements ModInitializer {
 
 		ServerPlayNetworking.registerGlobalReceiver(SubmitDrawing.TYPE,
 			(payload, context) -> JudgeService.onSubmit(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(SubmitArmor.TYPE,
+			(payload, context) -> JudgeService.onSubmitArmor(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SubmitDrawingRgb.TYPE,
 			(payload, context) -> JudgeService.onSubmitRgb(context.player(), payload));
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> JudgeService.onDisconnect(handler.getPlayer()));

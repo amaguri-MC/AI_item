@@ -1,0 +1,14 @@
+{
+	"layers": {
+		"humanoid": [
+			{
+				"texture": "oekaki:drawn_armor"
+			}
+		],
+		"humanoid_leggings": [
+			{
+				"texture": "oekaki:drawn_armor"
+			}
+		]
+	}
+}

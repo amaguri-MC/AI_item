@@ -2,10 +2,14 @@ package dev.pixelforge.judge;
 
 import dev.pixelforge.common.OekakiIds;
 import dev.pixelforge.common.OekakiPayloads.JudgeStatus;
+import dev.pixelforge.common.OekakiPayloads.SubmitArmor;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawing;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawingRgb;
 import dev.pixelforge.colors.ColorUnlocks;
+import dev.pixelforge.core.ArmorSkin;
+import dev.pixelforge.core.ArmorSlot;
 import dev.pixelforge.core.Drawing;
+import dev.pixelforge.core.Palette;
 import dev.pixelforge.core.ItemSpec;
 import dev.pixelforge.item.DrawnItemFactory;
 import java.util.HashMap;
@@ -80,6 +84,40 @@ final class JudgeService {
 		start(p, true, payload.hint(),
 			() -> client.judgeAsyncRgb(argb, payload.hint() == null ? "" : payload.hint()),
 			(spec, author) -> DrawnItemFactory.createRgb(spec, argb, author));
+	}
+
+	/** 防具モード。slot・インデックス・色の表を検証し、サバイバルは用紙＋解放済み染料の RGB と完全一致を要求する。 */
+	static void onSubmitArmor(ServerPlayer p, SubmitArmor payload) {
+		if (!checkBusy(p)) return;
+		int[] pal = payload.palette();
+		byte[] idx = payload.indices();
+		ArmorSlot[] slots = ArmorSlot.values();
+		if (payload.slot() < 0 || payload.slot() >= slots.length || pal == null || idx == null
+			|| idx.length != ArmorSkin.W * ArmorSkin.H || pal.length > ArmorSkin.MAX_COLORS) {
+			fail(p, "絵のデータが正しくないよ");
+			return;
+		}
+		boolean creative = ColorUnlocks.isCreativeLike(p);
+		int mask = ColorUnlocks.allowedMask(p);
+		boolean[] used = new boolean[pal.length];
+		for (byte b : idx) {
+			int k = b & 255;
+			if (k == 0) continue;
+			if (k > pal.length) { fail(p, "絵のデータが正しくないよ"); return; }
+			used[k - 1] = true;
+		}
+		if (!creative) {
+			for (int k = 0; k < pal.length; k++) {
+				if (!used[k]) continue;
+				int rgb = pal[k] & 0xFFFFFF, dye = -1;
+				for (int c = 0; c < 16; c++) if (Palette.RGB[c] == rgb) dye = c;
+				if (dye < 0 || ((mask >> dye) & 1) == 0) { fail(p, "まだ使えない色が入っているよ"); return; }
+			}
+		}
+		ArmorSkin skin = ArmorSkin.decode(slots[payload.slot()], pal.clone(), idx.clone());
+		start(p, creative, payload.hint(),
+			() -> client.judgeArmorAsync(skin, payload.hint() == null ? "" : payload.hint()),
+			(spec, author) -> DrawnItemFactory.createArmor(spec, skin, author));
 	}
 
 	/** 同時実行・連投の検査。通れば true。 */

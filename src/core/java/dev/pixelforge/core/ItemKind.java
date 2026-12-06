@@ -1,3 +1,3 @@
 package dev.pixelforge.core;
 
-public enum ItemKind { MELEE, TOOL, RANGED, THROWABLE, FOOD, CHARM, SHIELD }
+public enum ItemKind { MELEE, TOOL, RANGED, THROWABLE, FOOD, CHARM, SHIELD, ARMOR }

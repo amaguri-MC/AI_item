@@ -27,7 +27,10 @@ public class ItemMod implements ModInitializer {
 		ServerTickEvents.END_SERVER_TICK.register(ItemEffects::tick);
 		// 盾で防いだとき
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamageTaken, damageTaken, blocked) -> {
-			if (blocked && entity instanceof ServerPlayer player) ItemEffects.onShieldBlocked(player, source, baseDamageTaken);
+			if (entity instanceof ServerPlayer player) {
+				if (blocked) ItemEffects.onShieldBlocked(player, source, baseDamageTaken);
+				ItemEffects.onWearerHurt(player, source);
+			}
 		});
 	}
 }

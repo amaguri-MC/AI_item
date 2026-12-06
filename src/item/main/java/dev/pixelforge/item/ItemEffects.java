@@ -50,6 +50,9 @@ public final class ItemEffects {
 	private static final Map<UUID, Integer> HEAL_AT = new HashMap<>();
 	private static final Set<UUID> NIGHT_VISION_GRANTED = new HashSet<>();
 	private static boolean inShieldHook = false;
+	private static final net.minecraft.world.entity.EquipmentSlot[] ARMOR_SLOTS = {
+		net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.EquipmentSlot.CHEST,
+		net.minecraft.world.entity.EquipmentSlot.LEGS, net.minecraft.world.entity.EquipmentSlot.FEET };
 
 	private ItemEffects() {}
 
@@ -115,10 +118,12 @@ public final class ItemEffects {
 
 	private static void tickPlayer(ServerPlayer p) {
 		boolean nightVision = false;
-		for (ItemStack stack : List.of(p.getMainHandItem(), p.getOffhandItem())) {
+		List<ItemStack> stacks = new java.util.ArrayList<>(List.of(p.getMainHandItem(), p.getOffhandItem()));
+		for (net.minecraft.world.entity.EquipmentSlot slot : ARMOR_SLOTS) stacks.add(p.getItemBySlot(slot)); // 防具は着ている間
+		for (ItemStack stack : stacks) {
 			ItemSpec spec = specOf(stack);
-			if (spec == null || !holdsKind(spec.kind())) continue;
-			Mode mode = spec.kind() == ItemKind.TOOL ? Mode.HELD_TOOL : spec.kind() == ItemKind.CHARM ? Mode.HELD_CHARM : Mode.HELD;
+			if (spec == null || !(holdsKind(spec.kind()) || spec.kind() == ItemKind.ARMOR)) continue;
+			Mode mode = spec.kind() == ItemKind.TOOL ? Mode.HELD_TOOL : (spec.kind() == ItemKind.CHARM || spec.kind() == ItemKind.ARMOR) ? Mode.HELD_CHARM : Mode.HELD;
 			applySelfEffects(p, spec, mode, HELD_TICKS);
 			if (power(spec, EffectType.NIGHT_VISION) > 0) nightVision = true;
 			int regen = power(spec, EffectType.REGEN); // 20tick ごとの付け直しだと再生の周期に合わないので、直接回復する
@@ -300,6 +305,24 @@ public final class ItemEffects {
 				lifesteal(player, spec, dealt);
 			}
 			healOnAction(sl.getServer(), player, spec);
+		} finally {
+			inShieldHook = false;
+		}
+	}
+
+	/** 防具を着ているときに殴られたら、攻撃者へ相手効果（反撃）。持ち主が攻撃者を巻き込む爆発は持ち主を除く。 */
+	public static void onWearerHurt(ServerPlayer player, DamageSource source) {
+		if (inShieldHook || !(player.level() instanceof ServerLevel sl)) return;
+		Entity src = source.getEntity() != null ? source.getEntity() : source.getDirectEntity();
+		if (!(src instanceof LivingEntity attacker) || attacker == player) return;
+		inShieldHook = true;
+		try {
+			for (net.minecraft.world.entity.EquipmentSlot slot : ARMOR_SLOTS) {
+				ItemSpec spec = specOf(player.getItemBySlot(slot));
+				if (spec == null || spec.kind() != ItemKind.ARMOR) continue;
+				applyTargetEffects(sl, player, attacker, spec, true);
+				explode(sl, player, spec, attacker.position().add(0, attacker.getBbHeight() * 0.5, 0));
+			}
 		} finally {
 			inShieldHook = false;
 		}

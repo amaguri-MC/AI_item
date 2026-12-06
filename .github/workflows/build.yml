@@ -17,7 +17,7 @@ jobs:
       - run: chmod +x ./gradlew
       - name: build
         run: |
-          for i in 1 2 3; do ./gradlew build --stacktrace && exit 0; echo "retry $i"; sleep 20; done; exit 1
+          for i in 1 2 3 4 5; do ./gradlew build --stacktrace --no-configuration-cache && exit 0; echo "retry $i"; sleep 90; done; exit 1
       - name: publish jar to builds branch
         run: |
           set -e

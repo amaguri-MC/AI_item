@@ -1,37 +1,153 @@
 package dev.pixelforge.canvas.client;
 
+import dev.pixelforge.core.ArmorSlot;
 import dev.pixelforge.core.Palette;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
-import java.util.ArrayList;
 
 /**
- * 描きかけの絵（MC 非依存）。クライアントのメモリに static で1つだけ持ち、画面を閉じても残る。
- * 値: ARGB（0=透明、不透明は 0xFFRRGGBB）。添字 = y*32+x。染料色で描いた分も実際の色として持つ。
+ * 描きかけ（MC 非依存）。クライアントのメモリに static で持ち、画面を閉じても残る。
+ * 絵は「層」ごとに持つ: アイテム（32x32）と、防具の部位ごと（128x64、部位の面の外は描けない）。
+ * 値: ARGB（0=透明、不透明は 0xFFRRGGBB）。添字 = y*幅+x。道具・色・ヒントは全層で共通。
  */
 final class CanvasDraft {
 	static final int SIZE = 32, MAX_UNDO = 100, HINT_MAX = 32;
 
 	/** 画面を閉じても残る唯一の描きかけ。 */
 	static final CanvasDraft CURRENT = new CanvasDraft();
-	/** 送信した絵（鑑定に失敗したら戻すために保持）。 */
-	private static int[] pendingPixels;
 	private static String pendingHint = "";
 
-	int[] px = blank();
+	/** 1枚の絵（アイテム or 防具の1部位）。元に戻す/やり直しも層ごと。 */
+	static final class Layer {
+		final ArmorSlot slot;            // null = アイテム
+		final int w, h;
+		int[] px;
+		/** 操作中に描ける範囲を1つの面に絞る（防具）。null なら部位の面ならどこでも。 */
+		ArmorSlot.Face clip;
+		int[] pending;
+		private final Deque<int[]> undo = new ArrayDeque<>();
+		private final Deque<int[]> redo = new ArrayDeque<>();
+		private int[] strokeStart;
+
+		Layer(ArmorSlot slot) {
+			this.slot = slot;
+			this.w = slot == null ? SIZE : ArmorSlot.W;
+			this.h = slot == null ? SIZE : ArmorSlot.H;
+			this.px = new int[w * h];
+		}
+
+		boolean inside(int x, int y) { return x >= 0 && y >= 0 && x < w && y < h; }
+
+		/** (x,y) が描けるか（範囲内・部位の面の中・操作中の面の中）。 */
+		boolean ok(int x, int y) {
+			if (!inside(x, y)) return false;
+			if (slot != null && !slot.paintable(x, y)) return false;
+			return clip == null || clip.contains(x, y);
+		}
+
+		int get(int x, int y) { return inside(x, y) ? px[y * w + x] : 0; }
+		void set(int x, int y, int c) { if (ok(x, y)) px[y * w + x] = c; }
+
+		int painted() { int n = 0; for (int v : px) if ((v >>> 24) != 0) n++; return n; }
+		boolean isEmpty() { return painted() == 0; }
+
+		boolean allDyes() {
+			for (int v : px) if ((v >>> 24) != 0 && dyeIndexOf(v) < 0) return false;
+			return true;
+		}
+
+		void beginStroke() { strokeStart = px.clone(); }
+
+		void endStroke() {
+			clip = null;
+			if (strokeStart == null) return;
+			if (!Arrays.equals(strokeStart, px)) {
+				undo.addLast(strokeStart);
+				while (undo.size() > MAX_UNDO) undo.removeFirst();
+				redo.clear();
+			}
+			strokeStart = null;
+		}
+
+		void apply(Runnable edit) { beginStroke(); edit.run(); endStroke(); }
+		boolean canUndo() { return !undo.isEmpty(); }
+		boolean canRedo() { return !redo.isEmpty(); }
+		void undo() { if (!undo.isEmpty()) { redo.addLast(px); px = undo.removeLast(); } }
+		void redo() { if (!redo.isEmpty()) { undo.addLast(px); px = redo.removeLast(); } }
+
+		void clear() { Arrays.fill(px, 0); }
+
+		/** 左右反転。防具は面ごとに（面の中で）反転する。 */
+		void flipHorizontal() {
+			if (slot == null) { flipRect(0, 0, w, h); return; }
+			for (ArmorSlot.Face f : slot.faces()) flipRect(f.x(), f.y(), f.w(), f.h());
+		}
+
+		private void flipRect(int x0, int y0, int rw, int rh) {
+			for (int y = y0; y < y0 + rh; y++)
+				for (int x = 0; x < rw / 2; x++) {
+					int a = y * w + x0 + x, b = y * w + x0 + rw - 1 - x;
+					int t = px[a]; px[a] = px[b]; px[b] = t;
+				}
+		}
+
+		/** 4近傍の塗りつぶし。防具は始点の面の中だけ（面をまたがない）。 */
+		void fill(int x, int y, int c) {
+			if (!ok(x, y)) return;
+			ArmorSlot.Face face = null;
+			if (slot != null) for (ArmorSlot.Face f : slot.faces()) if (f.contains(x, y)) { face = f; break; }
+			int target = get(x, y);
+			if (target == c) return;
+			Deque<int[]> st = new ArrayDeque<>();
+			st.push(new int[] {x, y});
+			while (!st.isEmpty()) {
+				int[] p = st.pop();
+				if (!inside(p[0], p[1]) || get(p[0], p[1]) != target) continue;
+				if (face != null && !face.contains(p[0], p[1])) continue;
+				px[p[1] * w + p[0]] = c;
+				st.push(new int[] {p[0] + 1, p[1]});
+				st.push(new int[] {p[0] - 1, p[1]});
+				st.push(new int[] {p[0], p[1] + 1});
+				st.push(new int[] {p[0], p[1] - 1});
+			}
+		}
+
+		void line(int x0, int y0, int x1, int y1, int c) {
+			for (int[] p : linePoints(x0, y0, x1, y1)) set(p[0], p[1], c);
+		}
+
+		/** 送信して消す（失敗に備えて控えを持つ）。 */
+		int[] take() {
+			pending = px.clone();
+			int[] out = px.clone();
+			px = new int[w * h];
+			undo.clear();
+			redo.clear();
+			strokeStart = null;
+			clip = null;
+			return out;
+		}
+
+		void reset() { px = new int[w * h]; undo.clear(); redo.clear(); strokeStart = null; clip = null; pending = null; }
+	}
+
+	final Layer item = new Layer(null);
+	final Layer[] armor = {new Layer(ArmorSlot.HEAD), new Layer(ArmorSlot.CHEST), new Layer(ArmorSlot.LEGS), new Layer(ArmorSlot.FEET)};
+	boolean armorMode = false;
+	int slotIndex = 0;
+
 	String hint = "";
 	int tool = 0;                 // CanvasScreen.TOOL_*
 	int color = dyeArgb(15);      // 選択中の色（ARGB・不透明。既定は黒）
 	boolean freeMode = false;     // クリエイティブの「自由な色」モード
 	float hue = 0F, sat = 0F, val = 0F;   // 自由な色の HSV（色と同期）
 	final int[] recent = new int[16];     // 最近使った色（新しい順。0=空き）
-	private final Deque<int[]> undo = new ArrayDeque<>();
-	private final Deque<int[]> redo = new ArrayDeque<>();
-	private int[] strokeStart;
 
-	static int[] blank() { return new int[SIZE * SIZE]; }
+	Layer cur() { return armorMode ? armor[slotIndex] : item; }
+	ArmorSlot slot() { return ArmorSlot.values()[slotIndex]; }
 
 	static int dyeArgb(int i) { return 0xFF000000 | Palette.RGB[i]; }
 
@@ -45,30 +161,39 @@ final class CanvasDraft {
 	/** 近い染料色の番号。 */
 	static int nearestDye(int argb) { return Palette.nearest(argb & 0xFFFFFF); }
 
-	int get(int x, int y) { return inside(x, y) ? px[y * SIZE + x] : 0; }
 	static boolean inside(int x, int y) { return x >= 0 && y >= 0 && x < SIZE && y < SIZE; }
-	void set(int x, int y, int c) { if (inside(x, y)) px[y * SIZE + x] = c; }
 
-	int painted() { int n = 0; for (int v : px) if ((v >>> 24) != 0) n++; return n; }
-	boolean isEmpty() { return painted() == 0; }
+	// ---- 今の層への操作（画面から使う）
+	int get(int x, int y) { return cur().get(x, y); }
+	void set(int x, int y, int c) { cur().set(x, y, c); }
+	int painted() { return cur().painted(); }
+	boolean isEmpty() { return cur().isEmpty(); }
+	boolean allDyes() { return cur().allDyes(); }
+	void beginStroke() { cur().beginStroke(); }
+	void endStroke() { cur().endStroke(); }
+	void apply(Runnable r) { cur().apply(r); }
+	boolean canUndo() { return cur().canUndo(); }
+	boolean canRedo() { return cur().canRedo(); }
+	void undo() { cur().undo(); }
+	void redo() { cur().redo(); }
+	void clear() { cur().clear(); }
+	void flipHorizontal() { cur().flipHorizontal(); }
+	void fill(int x, int y, int c) { cur().fill(x, y, c); }
+	void line(int x0, int y0, int x1, int y1, int c) { cur().line(x0, y0, x1, y1, c); }
 
-	/** 全部の絵が染料16色ちょうどか。 */
-	boolean allDyes() {
-		for (int v : px) if ((v >>> 24) != 0 && dyeIndexOf(v) < 0) return false;
-		return true;
-	}
-
-	/** 染料の番号配列（-1=透明、染料でない色は近い染料に丸める）。 */
+	/** 染料の番号配列（-1=透明、染料でない色は近い染料に丸める）。アイテム用。 */
 	byte[] toDyeBytes() {
-		byte[] b = new byte[SIZE * SIZE];
-		for (int i = 0; i < b.length; i++) b[i] = (byte) ((px[i] >>> 24) == 0 ? -1 : nearestDye(px[i]));
+		int[] p = cur().px;
+		byte[] b = new byte[p.length];
+		for (int i = 0; i < b.length; i++) b[i] = (byte) ((p[i] >>> 24) == 0 ? -1 : nearestDye(p[i]));
 		return b;
 	}
 
 	/** 送信用の ARGB（アルファは 0 か 255 に丸める）。 */
 	int[] toOpaqueArgb() {
-		int[] o = new int[SIZE * SIZE];
-		for (int i = 0; i < o.length; i++) o[i] = (px[i] >>> 24) >= 128 ? (px[i] | 0xFF000000) : 0;
+		int[] p = cur().px;
+		int[] o = new int[p.length];
+		for (int i = 0; i < o.length; i++) o[i] = (p[i] >>> 24) >= 128 ? (p[i] | 0xFF000000) : 0;
 		return o;
 	}
 
@@ -135,75 +260,7 @@ final class CanvasDraft {
 		return new float[] {h, max == 0F ? 0F : d / max, max};
 	}
 
-	// ---------------------------------------------------------------- 取り消し
-
-	/** 1回の操作（ストローク）の始まり。 */
-	void beginStroke() { strokeStart = px.clone(); }
-
-	/** 操作の終わり。変化があれば元に戻す履歴に積む。 */
-	void endStroke() {
-		if (strokeStart == null) return;
-		if (!Arrays.equals(strokeStart, px)) {
-			undo.addLast(strokeStart);
-			while (undo.size() > MAX_UNDO) undo.removeFirst();
-			redo.clear();
-		}
-		strokeStart = null;
-	}
-
-	/** 1回で終わる操作（全消し・反転・塗りつぶし）を履歴つきで行う。 */
-	void apply(Runnable edit) { beginStroke(); edit.run(); endStroke(); }
-
-	boolean canUndo() { return !undo.isEmpty(); }
-	boolean canRedo() { return !redo.isEmpty(); }
-
-	void undo() {
-		if (undo.isEmpty()) return;
-		redo.addLast(px);
-		px = undo.removeLast();
-	}
-
-	void redo() {
-		if (redo.isEmpty()) return;
-		undo.addLast(px);
-		px = redo.removeLast();
-	}
-
 	// ---------------------------------------------------------------- 道具
-
-	void clear() { Arrays.fill(px, 0); }
-
-	void flipHorizontal() {
-		for (int y = 0; y < SIZE; y++)
-			for (int x = 0; x < SIZE / 2; x++) {
-				int t = px[y * SIZE + x];
-				px[y * SIZE + x] = px[y * SIZE + SIZE - 1 - x];
-				px[y * SIZE + SIZE - 1 - x] = t;
-			}
-	}
-
-	/** 4近傍の塗りつぶし。 */
-	void fill(int x, int y, int c) {
-		if (!inside(x, y)) return;
-		int target = get(x, y);
-		if (target == c) return;
-		Deque<int[]> st = new ArrayDeque<>();
-		st.push(new int[] {x, y});
-		while (!st.isEmpty()) {
-			int[] p = st.pop();
-			if (!inside(p[0], p[1]) || get(p[0], p[1]) != target) continue;
-			set(p[0], p[1], c);
-			st.push(new int[] {p[0] + 1, p[1]});
-			st.push(new int[] {p[0] - 1, p[1]});
-			st.push(new int[] {p[0], p[1] + 1});
-			st.push(new int[] {p[0], p[1] - 1});
-		}
-	}
-
-	/** ブレゼンハムの直線。画面外は無視。 */
-	void line(int x0, int y0, int x1, int y1, int c) {
-		for (int[] p : linePoints(x0, y0, x1, y1)) set(p[0], p[1], c);
-	}
 
 	static List<int[]> linePoints(int x0, int y0, int x1, int y1) {
 		List<int[]> out = new ArrayList<>();
@@ -222,37 +279,39 @@ final class CanvasDraft {
 
 	// ---------------------------------------------------------------- 送信・失敗時の復帰
 
-	/** 送信して消す。失敗に備えて控えを持つ。 */
+	/** 今の層を送信して消す。失敗に備えて控えを持つ。 */
 	int[] takeForSubmit() {
-		pendingPixels = px.clone();
 		pendingHint = hint;
-		int[] out = px.clone();
-		px = blank();
+		int[] out = cur().take();
 		hint = "";
-		undo.clear();
-		redo.clear();
-		strokeStart = null;
 		return out;
 	}
 
-	/** 鑑定が失敗したとき、今の絵が空なら送った絵を戻す。 */
+	/** 鑑定が失敗したとき、空の層には送った絵を戻す。 */
 	static void restorePending() {
-		if (pendingPixels != null && CURRENT.isEmpty()) {
-			CURRENT.px = pendingPixels.clone();
-			CURRENT.hint = pendingHint;
+		for (Layer l : CURRENT.allLayers()) {
+			if (l.pending != null && l.isEmpty()) {
+				l.px = l.pending.clone();
+				if (CURRENT.hint.isEmpty()) CURRENT.hint = pendingHint;
+			}
+			l.pending = null;
 		}
-		pendingPixels = null;
 	}
 
-	static void dropPending() { pendingPixels = null; pendingHint = ""; }
+	static void dropPending() { for (Layer l : CURRENT.allLayers()) l.pending = null; pendingHint = ""; }
+
+	private List<Layer> allLayers() {
+		List<Layer> l = new ArrayList<>();
+		l.add(item);
+		l.addAll(Arrays.asList(armor));
+		return l;
+	}
 
 	/** 切断時など、全部忘れる。 */
 	static void resetAll() {
-		CURRENT.px = blank();
+		for (Layer l : CURRENT.allLayers()) l.reset();
 		CURRENT.hint = "";
-		CURRENT.undo.clear();
-		CURRENT.redo.clear();
-		CURRENT.strokeStart = null;
-		dropPending();
+		CURRENT.armorMode = false;
+		pendingHint = "";
 	}
 }

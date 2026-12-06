@@ -1,6 +1,9 @@
 package dev.pixelforge.judge;
 
+import dev.pixelforge.core.ArmorSkin;
+import dev.pixelforge.core.ArmorSlot;
 import dev.pixelforge.core.Palette;
+import java.util.TreeSet;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.zip.CRC32;
@@ -42,6 +45,39 @@ public final class PngEncoder {
 			}
 		}
 		return encodeRgb(w, w, rgb);
+	}
+
+	/** 展開図の面の外・面と面の隙間の色（暗いグレー）。 */
+	public static final int OUTSIDE = 0x303030;
+	/** 面どうしの隙間（出力画素）。 */
+	public static final int GAP = 16;
+
+	/** 防具の展開図: 部位の面だけを切り出して並べ（相対位置は保ち、列・行の間に隙間を空ける）scale 倍にする。文字は入れない。 */
+	public static byte[] fromArmor(ArmorSkin skin, int scale) {
+		ArmorSlot slot = skin.slot();
+		TreeSet<Integer> xs = new TreeSet<>(), ys = new TreeSet<>();
+		for (ArmorSlot.Face f : slot.faces()) { xs.add(f.x()); ys.add(f.y()); }
+		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, w = 0, h = 0;
+		for (ArmorSlot.Face f : slot.faces()) { minX = Math.min(minX, f.x()); minY = Math.min(minY, f.y()); }
+		int[] ox = new int[slot.faces().size()], oy = new int[ox.length];
+		for (int i = 0; i < ox.length; i++) {
+			ArmorSlot.Face f = slot.faces().get(i);
+			ox[i] = (f.x() - minX) * scale + xs.headSet(f.x()).size() * GAP + GAP;
+			oy[i] = (f.y() - minY) * scale + ys.headSet(f.y()).size() * GAP + GAP;
+			w = Math.max(w, ox[i] + f.w() * scale + GAP);
+			h = Math.max(h, oy[i] + f.h() * scale + GAP);
+		}
+		int[] rgb = new int[w * h];
+		java.util.Arrays.fill(rgb, OUTSIDE);
+		for (int i = 0; i < ox.length; i++) {
+			ArmorSlot.Face f = slot.faces().get(i);
+			for (int y = 0; y < f.h() * scale; y++) for (int x = 0; x < f.w() * scale; x++) {
+				int px = f.x() + x / scale, py = f.y() + y / scale;
+				int c = skin.get(px, py);
+				rgb[(oy[i] + y) * w + ox[i] + x] = (c >>> 24) >= 128 ? c & 0xFFFFFF : ((px + py) & 1) == 0 ? EMPTY_A : EMPTY_B;
+			}
+		}
+		return encodeRgb(w, h, rgb);
 	}
 
 	/** rgb は 0xRRGGBB の w*h 個。 */

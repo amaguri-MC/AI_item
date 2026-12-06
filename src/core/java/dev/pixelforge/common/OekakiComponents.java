@@ -32,6 +32,28 @@ public final class OekakiComponents {
 			.networkSynchronized(net.minecraft.network.codec.StreamCodec.<net.minecraft.network.RegistryFriendlyByteBuf, int[]>of((buf, a) -> buf.writeVarIntArray(a), buf -> buf.readVarIntArray(2048)))
 			.build());
 
+	/** 防具の絵（防具モードで描いたもの。kind=ARMOR のアイテムに付く）。部位は ArmorSkin.slot()。 */
+	public static final DataComponentType<dev.pixelforge.core.ArmorSkin> ARMOR_SKIN = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("armor_skin"), DataComponentType.<dev.pixelforge.core.ArmorSkin>builder()
+			.persistent(Codec.STRING.xmap(OekakiComponents::skinFromString, OekakiComponents::skinToString))
+			.networkSynchronized(net.minecraft.network.codec.StreamCodec.<net.minecraft.network.RegistryFriendlyByteBuf, dev.pixelforge.core.ArmorSkin>of(
+				(buf, k) -> { buf.writeVarInt(k.slot().ordinal()); buf.writeVarIntArray(k.palette()); buf.writeByteArray(k.indices()); },
+				buf -> dev.pixelforge.core.ArmorSkin.decode(dev.pixelforge.core.ArmorSlot.values()[Math.floorMod(buf.readVarInt(), 4)],
+					buf.readVarIntArray(256), buf.readByteArray(dev.pixelforge.core.ArmorSkin.W * dev.pixelforge.core.ArmorSkin.H))))
+			.build());
+
+	/** 保存形式: "SLOT;色の表(8桁16進の連続);番号(2桁16進の連続)"。 */
+	public static String skinToString(dev.pixelforge.core.ArmorSkin k) {
+		return k.slot().name() + ";" + argbToHex(k.palette()) + ";" + toHex(k.indices());
+	}
+
+	public static dev.pixelforge.core.ArmorSkin skinFromString(String s) {
+		String[] p = s.split(";", -1);
+		dev.pixelforge.core.ArmorSlot slot;
+		try { slot = dev.pixelforge.core.ArmorSlot.valueOf(p[0]); } catch (RuntimeException e) { slot = dev.pixelforge.core.ArmorSlot.HEAD; }
+		return dev.pixelforge.core.ArmorSkin.decode(slot, p.length > 1 ? argbFromHex(p[1]) : new int[0], p.length > 2 ? fromHex(p[2]) : new byte[0]);
+	}
+
 	public static String argbToHex(int[] a) {
 		StringBuilder s = new StringBuilder(a.length * 8);
 		for (int x : a) s.append(String.format("%08x", x));

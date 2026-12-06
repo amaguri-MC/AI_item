@@ -2,6 +2,8 @@ package dev.pixelforge.item;
 
 import dev.pixelforge.common.Oekaki;
 import dev.pixelforge.common.OekakiComponents;
+import dev.pixelforge.core.ArmorSkin;
+import dev.pixelforge.core.ArmorSlot;
 import dev.pixelforge.core.Drawing;
 import dev.pixelforge.core.Effect;
 import dev.pixelforge.core.EffectType;
@@ -18,6 +20,10 @@ import net.minecraft.core.HolderSet;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.item.equipment.EquipmentAsset;
+import net.minecraft.world.item.equipment.EquipmentAssets;
+import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.sounds.SoundEvent;
@@ -51,6 +57,42 @@ public final class DrawnItemFactory {
 		return stack;
 	}
 
+	/** 防具モードの絵から作る。アイコン（DRAWING_RGB / DRAWING）は正面の面から、見た目の着用はアセット oekaki:drawn_armor（render 担当）。 */
+	public static ItemStack createArmor(ItemSpec spec, ArmorSkin skin, String author) {
+		ArmorSlot slot = skin.slot();
+		int[] icon = skin.icon();
+		Rank rank = spec.rank();
+		ItemStack stack = new ItemStack(ItemMod.DRAWN_ITEM, 1);
+		stack.set(OekakiComponents.ARMOR_SKIN, skin);
+		stack.set(OekakiComponents.DRAWING_RGB, icon.clone());
+		stack.set(OekakiComponents.DRAWING, Drawing.fromArgb(icon).toBytes());
+		stack.set(OekakiComponents.SPEC, spec);
+		stack.set(DataComponents.CUSTOM_NAME, Component.literal(spec.name()).withStyle(Style.EMPTY.withColor(rank.color()).withItalic(false).withBold(rank == Rank.S)));
+		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author, slot)));
+		durability(stack, spec);
+		net.minecraft.world.entity.EquipmentSlot eq = switch (slot) {
+			case HEAD -> net.minecraft.world.entity.EquipmentSlot.HEAD;
+			case CHEST -> net.minecraft.world.entity.EquipmentSlot.CHEST;
+			case LEGS -> net.minecraft.world.entity.EquipmentSlot.LEGS;
+			case FEET -> net.minecraft.world.entity.EquipmentSlot.FEET;
+		};
+		EquipmentSlotGroup group = switch (slot) {
+			case HEAD -> EquipmentSlotGroup.HEAD;
+			case CHEST -> EquipmentSlotGroup.CHEST;
+			case LEGS -> EquipmentSlotGroup.LEGS;
+			case FEET -> EquipmentSlotGroup.FEET;
+		};
+		ResourceKey<EquipmentAsset> asset = ResourceKey.create(EquipmentAssets.ROOT_ID, Oekaki.id("drawn_armor"));
+		stack.set(DataComponents.EQUIPPABLE, Equippable.builder(eq).setAsset(asset).setEquipSound(SoundEvents.ARMOR_EQUIP_GENERIC).build());
+		ItemAttributeModifiers.Builder attrs = ItemAttributeModifiers.builder()
+			.add(Attributes.ARMOR, new AttributeModifier(Oekaki.id("armor." + slot.name().toLowerCase()), rank.armor(slot), AttributeModifier.Operation.ADD_VALUE), group);
+		if (rank.toughness() > 0) {
+			attrs.add(Attributes.ARMOR_TOUGHNESS, new AttributeModifier(Oekaki.id("armor_toughness." + slot.name().toLowerCase()), rank.toughness(), AttributeModifier.Operation.ADD_VALUE), group);
+		}
+		stack.set(DataComponents.ATTRIBUTE_MODIFIERS, attrs.build());
+		return stack;
+	}
+
 	public static ItemStack create(ItemSpec spec, Drawing drawing, String author) {
 		int count = switch (spec.kind()) { case THROWABLE -> 8; case FOOD -> 4; default -> 1; };
 		ItemStack stack = new ItemStack(ItemMod.DRAWN_ITEM, count);
@@ -58,7 +100,7 @@ public final class DrawnItemFactory {
 		stack.set(OekakiComponents.DRAWING, pixels);
 		stack.set(OekakiComponents.SPEC, spec);
 		stack.set(DataComponents.CUSTOM_NAME, name(spec, drawing));
-		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author)));
+		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author, null)));
 		String group = "cd/" + Integer.toHexString(Arrays.hashCode(pixels) * 31 + spec.hashCode());
 
 		switch (spec.kind()) {
@@ -95,6 +137,7 @@ public final class DrawnItemFactory {
 				durability(stack, spec);
 				stack.set(DataComponents.BLOCKS_ATTACKS, shield());
 			}
+			case ARMOR -> {} // 防具は createArmor で作る（ここに来た場合は部品なし）
 		}
 		return stack;
 	}
@@ -167,11 +210,12 @@ public final class DrawnItemFactory {
 		return r << 16 | g << 8 | b;
 	}
 
-	private static List<Component> lore(ItemSpec spec, String author) {
+	private static List<Component> lore(ItemSpec spec, String author, ArmorSlot slot) {
 		List<Component> out = new ArrayList<>();
 		Rank rank = spec.rank();
 		out.add(line(Component.translatable("oekaki.item.lore.rank", rank.name(), rank.label()), rank.color()));
-		out.add(line(Component.translatable("oekaki.item.kind." + spec.kind().name().toLowerCase()), 0x8FA3B8));
+		String kindKey = slot != null ? "oekaki.item.kind.armor." + slot.name().toLowerCase() : "oekaki.item.kind." + spec.kind().name().toLowerCase();
+		out.add(line(Component.translatable(kindKey), 0x8FA3B8));
 		String d = spec.description();
 		for (int i = 0; i < d.length(); ) {
 			int end = d.offsetByCodePoints(i, Math.min(LORE_WRAP, d.codePointCount(i, d.length())));

@@ -49,6 +49,13 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 		return n;
 	}
 
+	static int countRgb(ServerPlayer p) {
+		int n = 0;
+		for (int i = 0; i < p.getInventory().getContainerSize(); i++)
+			if (p.getInventory().getItem(i).has(OekakiComponents.DRAWING_RGB)) n++;
+		return n;
+	}
+
 	@Override
 	public void runTest(ClientGameTestContext context) {
 		try (TestSingleplayerContext sp = context.worldBuilder()
@@ -160,11 +167,11 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			// 6b) サバイバルで色無制限の絵を送る → 拒否
 			int[] grad = new int[1024];
 			for (int y = 4; y < 28; y++) for (int x = 4; x < 28; x++) grad[y * 32 + x] = 0xFF000000 | ((x * 8) << 16) | ((y * 8) << 8) | 0x80;
-			Integer s0 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			Integer s0 = server.computeOnServer(s -> Integer.valueOf(countRgb(s.getPlayerList().getPlayers().get(0))));
 			context.waitTicks(110);
 			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawingRgb(grad, "")));
 			context.waitTicks(40);
-			Integer s1 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			Integer s1 = server.computeOnServer(s -> Integer.valueOf(countRgb(s.getPlayerList().getPlayers().get(0))));
 			log("rgb in survival -> %s", s1.equals(s0) ? "rejected OK" : "NG accepted");
 
 			// 7) クリエイティブのキャンバス（全色）
@@ -192,6 +199,44 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			server.runOnServer(s -> s.getPlayerList().getPlayers().get(0).getInventory().setSelectedSlot(0));
 			context.waitTicks(20);
 			context.takeScreenshot("10_rgb_item");
+
+			// 9) 防具モード: 頭と胴を描いて着る
+			server.runCommand("clear @p");
+			for (dev.pixelforge.core.ArmorSlot slot : new dev.pixelforge.core.ArmorSlot[] {dev.pixelforge.core.ArmorSlot.HEAD, dev.pixelforge.core.ArmorSlot.CHEST}) {
+				int[] tex = new int[dev.pixelforge.core.ArmorSkin.W * dev.pixelforge.core.ArmorSkin.H];
+				for (int y = 0; y < dev.pixelforge.core.ArmorSkin.H; y++) for (int x = 0; x < dev.pixelforge.core.ArmorSkin.W; x++) {
+					boolean stripe = ((x / 4) + (y / 4)) % 2 == 0;
+					tex[y * dev.pixelforge.core.ArmorSkin.W + x] = stripe ? 0xFFE0A030 : 0xFF3050C0;
+				}
+				dev.pixelforge.core.ArmorSkin skin = dev.pixelforge.core.ArmorSkin.of(slot, tex);
+				context.waitTicks(110);
+				context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitArmor(slot.ordinal(), skin.palette(), skin.indices(), "")));
+				context.waitTicks(200);
+			}
+			String armor = server.computeOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				StringBuilder b = new StringBuilder();
+				for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+					ItemStack st = p.getInventory().getItem(i);
+					if (!st.has(OekakiComponents.ARMOR_SKIN)) continue;
+					b.append(st.get(OekakiComponents.ARMOR_SKIN).slot()).append(' ').append(st.get(OekakiComponents.SPEC).rank()).append(' ').append(st.getHoverName().getString()).append("; ");
+					net.minecraft.world.entity.EquipmentSlot es = st.get(OekakiComponents.ARMOR_SKIN).slot() == dev.pixelforge.core.ArmorSlot.HEAD
+						? net.minecraft.world.entity.EquipmentSlot.HEAD : net.minecraft.world.entity.EquipmentSlot.CHEST;
+					p.setItemSlot(es, st.copy());
+					p.getInventory().setItem(i, ItemStack.EMPTY);
+				}
+				b.append("armorValue=").append(p.getArmorValue());
+				return b.toString();
+			});
+			log("armor: %s", armor);
+			server.runCommand("execute as @p at @s run tp @s ~ ~ ~ 0 0");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+			context.waitTicks(20);
+			context.takeScreenshot("11_armor_front");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK));
+			context.waitTicks(10);
+			context.takeScreenshot("12_armor_back");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
 			log("done");
 		}
 	}

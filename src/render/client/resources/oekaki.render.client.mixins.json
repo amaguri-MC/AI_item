@@ -2,7 +2,9 @@
   "required": true,
   "package": "dev.pixelforge.render.mixin.client",
   "compatibilityLevel": "JAVA_25",
-  "client": [],
+  "client": [
+    "EquipmentLayerRendererMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

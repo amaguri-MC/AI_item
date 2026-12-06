@@ -80,3 +80,20 @@ apidump に無いもの（DFU/ライブラリ）:
 - `DrawingTextures.get(int[] argb)` / `handleArgb(int[])` を追加。アルファ 128 以上→255、未満→0 に丸めて（`Drawing.fromArgb` と同じ基準）テクスチャにする。
   キーは `oekaki:dynamic/drawing_rgb_<hash>`、染料版は `drawing_<hash>` なので衝突しない。内部は両方とも正規化した ARGB で持ち、ハッシュ（FNV-1a 64bit）と衝突確認もそれで行う。
 - 押し出しの縁は `DrawnGeometry.buildArgb`（同じアルファ基準）で判定する。染料版も内部では ARGB に直してから同じ処理を通す。
+
+## 契約 v4（防具モード）: 着た姿
+- 方式: `EquipmentLayerRenderer#renderLayers(LayerType, ResourceKey<EquipmentAsset>, Model, Object, ItemStack, PoseStack, SubmitNodeCollector, int light, Identifier playerTexture, int outlineColor, int order)` の HEAD に `@Inject(cancellable)`（`EquipmentLayerRendererMixin`、oekaki.render.client.mixins.json に登録）。
+  asset が `oekaki:drawn_armor`（`ResourceKey#identifier()` で比較）かつ層が `HUMANOID` / `HUMANOID_LEGGINGS` のとき、`DrawnArmorRenderer.render` が
+  `collector.order(order).submitModel(model, state, pose, RenderTypes.armorCutoutNoCull(動的テクスチャ), light, OverlayTexture.NO_OVERLAY, -1, null, outlineColor, null)`、
+  光沢は `RenderTypes.armorEntityGlint()` で同じ模型をもう一度描いてから cancel する。模型（humanoid か leggings か）は HumanoidArmorLayer が部位で選んで渡してくるので、そのまま使う。
+- `DrawingTextures.get(ArmorSkin) -> Identifier`: 128x64 の動的テクスチャ（`oekaki:dynamic/armor_<部位>_<hash>`）。キャッシュ・解放はアイテムの絵と同じ仕組み。何も塗っていない・失敗したときは null → 何も描かない（透明）。
+  バニラ防具テクスチャ（64x32）のちょうど 2 倍なので、模型の UV（割合）はそのまま合う。
+- `assets/oekaki/equipment/drawn_armor.json`（humanoid / humanoid_leggings の層、texture `oekaki:drawn_armor`）と、透明な 128x64 の
+  `textures/entity/equipment/{humanoid,humanoid_leggings}/drawn_armor.png`（Mixin が効かないときに紫黒の欠けテクスチャを出さないための保険。gen_textures.py で生成）。
+- 子ども用の層（HUMANOID_BABY）は UV が違うので描かない（asset に層が無いのでバニラ処理でも何も出ない）。
+- 持ち物・手の見た目は、item 担当が入れる DRAWING_RGB（=skin.icon()）を既存の描画がそのまま使う。
+- 使った API（apidump で確認）: `EquipmentLayerRenderer#renderLayers`（11 引数版）、`EquipmentClientInfo$LayerType.HUMANOID / HUMANOID_LEGGINGS`、`ResourceKey#identifier()`、
+  `OrderedSubmitNodeCollector#submitModel(Model, Object, PoseStack, RenderType, int, int, int, TextureAtlasSprite, int, ModelFeatureRenderer$CrumblingOverlay)`、`SubmitNodeCollector#order(int)`、
+  `RenderTypes#armorCutoutNoCull(Identifier)`, `#armorEntityGlint()`、`OverlayTexture.NO_OVERLAY`、`ItemStack#hasFoil()`。
+- 不確か: 本体のバイトコードが見えないので、(1) 9 引数版が 11 引数版に委ねていること、(2) 11 引数版の int の並びが (light, …, outlineColor, order) であることは推測（バニラ 1.21.9 系の実装と同じと仮定）。
+  (1) が違うと着た姿が透明になる（落ちない）。

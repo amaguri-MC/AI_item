@@ -1,6 +1,8 @@
 package dev.pixelforge.canvas.client;
 
 import dev.pixelforge.common.OekakiPayloads;
+import dev.pixelforge.core.ArmorSkin;
+import dev.pixelforge.core.ArmorSlot;
 import dev.pixelforge.core.Palette;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,6 +56,14 @@ final class CanvasScreen extends Screen {
 	private int toolY, editY, palY, prevY, hintY, btnY, btnH;
 	private int modeY, contentY, sq, rc, svX, svY, hueX, hexY, recY;
 	private boolean modeToggle;
+	// 防具モード: 展開図の面の配置
+	private record Place(ArmorSlot.Face face, int sx, int sy, int z) {
+		boolean has(double mx, double my) { return mx >= sx && mx < sx + face.w() * z && my >= sy && my < sy + face.h() * z; }
+	}
+	private List<Place> places = List.of();
+	private Place lockP;                    // 操作を始めた面（防具）
+	private int slotRowY, tabItemX, tabArmorX, tabW1, tabW2;
+	private int aw, ah;                    // 防具の展開図を置く領域の大きさ
 
 	CanvasScreen(int allowedMask, boolean creative) {
 		super(Component.translatable("oekaki.canvas.title"));
@@ -128,7 +138,7 @@ final class CanvasScreen extends Screen {
 
 	@Override
 	public void removed() {
-		if (dragButton >= 0) { draft.endStroke(); dragButton = -1; lineActive = false; }
+		cancelStroke();
 	}
 
 	private void click() {
@@ -146,6 +156,7 @@ final class CanvasScreen extends Screen {
 		boolean small = height < 250;
 		int topH = 20, botH = 16;
 		int availH = height - topH - botH - 4;
+		if (draft.armorMode) availH -= 13;          // 部位の切替の行ぶん
 		sw = small ? 12 : 16;
 		rowH = small ? 12 : 15;
 		// 左列: 文字幅から計算。狭ければショートカット表記を省く
@@ -163,6 +174,9 @@ final class CanvasScreen extends Screen {
 		rw = need + 2;
 		int margin = 6, gap = 8;
 		showKeys = true;
+		int armorLw = draft.armorMode ? armorPreviewWidth(draft.slot()) + 4 : 0;   // 前/後のプレビューが入る幅
+		lwFull = Math.max(lwFull, armorLw);
+		lwShort = Math.max(lwShort, armorLw);
 		lw = lwFull;
 		int maxByW = (width - lw - rw - gap * 2 - margin * 2) / 32;
 		if (maxByW < Math.min(availH / 32, 10)) {   // 狭いのでショートカット表記を省く
@@ -176,8 +190,23 @@ final class CanvasScreen extends Screen {
 		cx = lw + gap + Math.max(margin, free / 2);
 		if (cx + S + gap + rw > width) cx = Math.max(lw + gap, width - rw - gap - S);
 		cy = topH + Math.max(0, (availH - S) / 2) + 2;
+		slotRowY = topH + 3;
+		if (draft.armorMode) cy = Math.max(cy, topH + 16);
+		// ヘッダーの「アイテム / 防具」切替
+		tabW1 = f.width(t("oekaki.canvas.mode.item"));
+		tabW2 = f.width(t("oekaki.canvas.mode.armor"));
+		tabItemX = 10 + (int) (f.width(t("oekaki.canvas.title")) * 1.5F) + 12;
+		tabArmorX = tabItemX + tabW1 + 12;
+		aw = S;
+		ah = S;
+		if (draft.armorMode) {   // 展開図は横長なので、列の間いっぱいに使う
+			cy = topH + 16;
+			cx = lw + gap + margin;
+			aw = Math.max(S, width - cx - gap - rw - margin);
+			ah = Math.max(S, height - botH - 4 - cy);
+		}
 		lx = Math.max(2, cx - gap - lw);
-		rx = cx + S + gap;
+		rx = cx + aw + gap;
 		toolY = topH + 4;
 		editY = toolY + 11 + 5 * rowH + 8;
 		prevY = editY + 11 + 4 * rowH + 6;          // 等倍プレビューは左列の下
@@ -199,6 +228,117 @@ final class CanvasScreen extends Screen {
 		hintY = contentY + contentH + 6;
 		btnH = small ? 16 : 20;
 		btnY = hintY + 11 + 16;
+		places = draft.armorMode ? armorLayout() : List.of();
+	}
+
+	// ------------------------------------------------------------------ 防具の展開図
+
+	/** 部位の面を、箱ごとに「上・下 / 右・前・左・後」の十字に並べて画面に置く。面ごとに同じ倍率 z で拡大。 */
+	private List<Place> armorLayout() {
+		List<ArmorSlot.Face> fs = draft.slot().faces();
+		int n = fs.size() / 6;
+		final int g = 4, lab = 10, gb = 6;
+		int bestZ = 0, bestArr = 0;
+		for (int arr = 0; arr < 2; arr++) {
+			for (int z = 16; z >= 1; z--) {
+				int totalW = 0, totalH = 0;
+				for (int b = 0; b < n; b++) {
+					int d = fs.get(b * 6 + 2).w(), w = fs.get(b * 6 + 3).w(), h = fs.get(b * 6 + 3).h();
+					int bw = (2 * d + 2 * w) * z + 3 * g, bh = lab + d * z + lab + h * z;
+					if (arr == 0) { totalW += bw + (b > 0 ? gb : 0); totalH = Math.max(totalH, bh); }
+					else { totalH += bh + (b > 0 ? gb : 0); totalW = Math.max(totalW, bw); }
+				}
+				if ((totalW <= aw && totalH <= ah) || z == 1) {
+					if (z > bestZ || (z == bestZ && arr == 1)) { bestZ = z; bestArr = arr; }
+					break;
+				}
+			}
+		}
+		int z = Math.max(1, bestZ);
+		int totalW = 0, totalH = 0;
+		int[] bwA = new int[n], bhA = new int[n];
+		for (int b = 0; b < n; b++) {
+			int d = fs.get(b * 6 + 2).w(), w = fs.get(b * 6 + 3).w(), h = fs.get(b * 6 + 3).h();
+			bwA[b] = (2 * d + 2 * w) * z + 3 * g;
+			bhA[b] = lab + d * z + lab + h * z;
+			if (bestArr == 0) { totalW += bwA[b] + (b > 0 ? gb : 0); totalH = Math.max(totalH, bhA[b]); }
+			else { totalH += bhA[b] + (b > 0 ? gb : 0); totalW = Math.max(totalW, bwA[b]); }
+		}
+		int ox = cx + (aw - totalW) / 2, oy = cy + (ah - totalH) / 2;
+		List<Place> out = new ArrayList<>();
+		for (int b = 0; b < n; b++) {
+			int d = fs.get(b * 6 + 2).w(), w = fs.get(b * 6 + 3).w();
+			int r1 = oy + lab, r2 = oy + lab + d * z + lab;
+			int xf = ox + d * z + g, xl = ox + (d + w) * z + 2 * g, xb = ox + (2 * d + w) * z + 3 * g;
+			out.add(new Place(fs.get(b * 6), xf, r1, z));       // 上（前の上）
+			out.add(new Place(fs.get(b * 6 + 1), xb, r1, z));   // 下（後の上）
+			out.add(new Place(fs.get(b * 6 + 2), ox, r2, z));   // 右
+			out.add(new Place(fs.get(b * 6 + 3), xf, r2, z));   // 前
+			out.add(new Place(fs.get(b * 6 + 4), xl, r2, z));   // 左
+			out.add(new Place(fs.get(b * 6 + 5), xb, r2, z));   // 後
+			if (bestArr == 0) ox += bwA[b] + gb; else oy += bhA[b] + gb;
+		}
+		return out;
+	}
+
+	private Place placeAt(double mx, double my) {
+		for (Place p : places) if (p.has(mx, my)) return p;
+		return null;
+	}
+
+	private int tcx(double mx) {
+		if (draft.armorMode) return lockP == null ? 0 : lockP.face().x() + (int) Math.floor((mx - lockP.sx()) / lockP.z());
+		return cellX(mx);
+	}
+
+	private int tcy(double my) {
+		if (draft.armorMode) return lockP == null ? 0 : lockP.face().y() + (int) Math.floor((my - lockP.sy()) / lockP.z());
+		return cellY(my);
+	}
+
+	private int clampX(int v) {
+		if (draft.armorMode && lockP != null) return Math.max(lockP.face().x(), Math.min(lockP.face().x() + lockP.face().w() - 1, v));
+		return clampCell(v);
+	}
+
+	private int clampY(int v) {
+		if (draft.armorMode && lockP != null) return Math.max(lockP.face().y(), Math.min(lockP.face().y() + lockP.face().h() - 1, v));
+		return clampCell(v);
+	}
+
+	private void setArmorMode(boolean armor) {
+		if (draft.armorMode == armor) return;
+		cancelStroke();
+		draft.armorMode = armor;
+		click();
+	}
+
+	private void cancelStroke() {
+		if (dragButton >= 0 || lineActive) draft.endStroke();
+		dragButton = -1;
+		lineActive = false;
+		dragTarget = 0;
+		lockP = null;
+	}
+
+	/** 前/後のプレビューに並べる面（頭=頭 / 胴=腕・体・腕 / 脚=脚 x2 / 足=足 x2）。 */
+	private static List<ArmorSlot.Face> previewFaces(ArmorSlot slot, String side) {
+		String[] parts = switch (slot) {
+			case HEAD -> new String[] {"頭"};
+			case CHEST -> new String[] {"腕", "体", "腕"};
+			case LEGS -> new String[] {"脚", "脚"};
+			case FEET -> new String[] {"足", "足"};
+		};
+		List<ArmorSlot.Face> out = new ArrayList<>();
+		for (String part : parts)
+			for (ArmorSlot.Face f : slot.faces()) if (f.part().equals(part) && f.side().equals(side)) { out.add(f); break; }
+		return out;
+	}
+
+	private static int armorPreviewWidth(ArmorSlot slot) {
+		int w = 0;
+		for (ArmorSlot.Face f : previewFaces(slot, "前")) w += f.w();
+		return 2 * w + 4;
 	}
 
 	// ------------------------------------------------------------------ 描画
@@ -216,7 +356,11 @@ final class CanvasScreen extends Screen {
 		g.pose().scale(1.5F, 1.5F);
 		g.text(f, t("oekaki.canvas.title"), 0, 0, PINK, false);
 		g.pose().popMatrix();
-		g.text(f, t("oekaki.canvas.subtitle"), 10 + (int) (f.width(t("oekaki.canvas.title")) * 1.5F) + 8, 9, INK, false);
+		boolean am = draft.armorMode;
+		g.text(f, t("oekaki.canvas.mode.item"), tabItemX, 9, am ? MUTED : INK, false);
+		g.text(f, t("oekaki.canvas.mode.armor"), tabArmorX, 9, am ? INK : MUTED, false);
+		g.fill(am ? tabArmorX : tabItemX, 17, (am ? tabArmorX + tabW2 : tabItemX + tabW1), 19, PINK);
+		if (width >= 560) g.text(f, t("oekaki.canvas.subtitle"), tabArmorX + tabW2 + 14, 9, MUTED, false);
 		g.fill(8, 19, width - 8, 20, INK);
 
 		drawCanvas(g, mx, my);
@@ -229,6 +373,80 @@ final class CanvasScreen extends Screen {
 	}
 
 	private void drawCanvas(GuiGraphicsExtractor g, int mx, int my) {
+		if (draft.armorMode) drawArmorCanvas(g, mx, my); else drawItemCanvas(g, mx, my);
+	}
+
+	private void drawArmorCanvas(GuiGraphicsExtractor g, int mx, int my) {
+		Font f = font;
+		// 部位の切替（頭 / 胴 / 脚 / 足）
+		int cw = aw / 4;
+		for (int i = 0; i < 4; i++) {
+			String lab = ArmorSlot.values()[i].label();
+			int x = cx + i * cw + (cw - f.width(lab)) / 2;
+			boolean sel = draft.slotIndex == i;
+			g.text(f, lab, x, slotRowY, sel ? INK : MUTED, false);
+			if (sel) g.fill(x, slotRowY + 10, x + f.width(lab), slotRowY + 11, PINK);
+		}
+		g.fill(cx, cy - 3, cx + aw, cy - 2, RULE);
+		Place hover = lineActive ? null : placeAt(mx, my);
+		for (Place p : places) {
+			ArmorSlot.Face fc = p.face();
+			int z = p.z(), x0 = p.sx(), y0 = p.sy(), w = fc.w(), h = fc.h();
+			// 見出し（面に収まらなければ向きだけ）
+			String lab = fc.part() + "・" + fc.side();
+			if (f.width(lab) > w * z + 3) lab = fc.side();
+			g.text(f, lab, x0, y0 - 10, hover == p ? INK : MUTED, false);
+			// 市松（透明）
+			g.fill(x0, y0, x0 + w * z, y0 + h * z, CHECK_A);
+			int blk = z >= 3 ? 1 : 2;
+			for (int ty = 0; ty < h; ty++)
+				for (int tx = 0; tx < w; tx++)
+					if (((tx / blk) + (ty / blk)) % 2 == 1) g.fill(x0 + tx * z, y0 + ty * z, x0 + tx * z + z, y0 + ty * z + z, CHECK_B);
+			// 絵
+			for (int ty = 0; ty < h; ty++) {
+				int tx = 0;
+				while (tx < w) {
+					int c = draft.get(fc.x() + tx, fc.y() + ty);
+					if ((c >>> 24) == 0) { tx++; continue; }
+					int tx2 = tx + 1;
+					while (tx2 < w && draft.get(fc.x() + tx2, fc.y() + ty) == c) tx2++;
+					g.fill(x0 + tx * z, y0 + ty * z, x0 + tx2 * z, y0 + ty * z + z, c | 0xFF000000);
+					tx = tx2;
+				}
+			}
+			// 格子線
+			if (z >= 4) {
+				for (int i = 1; i < w; i++) g.fill(x0 + i * z, y0, x0 + i * z + 1, y0 + h * z, 0x22000000);
+				for (int i = 1; i < h; i++) g.fill(x0, y0 + i * z, x0 + w * z, y0 + i * z + 1, 0x22000000);
+			}
+			// 面の枠
+			g.fill(x0 - 1, y0 - 1, x0 + w * z + 1, y0, INK);
+			g.fill(x0 - 1, y0 + h * z, x0 + w * z + 1, y0 + h * z + 1, INK);
+			g.fill(x0 - 1, y0, x0, y0 + h * z, INK);
+			g.fill(x0 + w * z, y0, x0 + w * z + 1, y0 + h * z, INK);
+		}
+		// 直線のプレビュー
+		if (lineActive && lockP != null) {
+			int ex = clampX(tcx(lastMouseX)), ey = clampY(tcy(lastMouseY));
+			boolean erase = dragButton == 1 || draft.tool == TOOL_ERASER;
+			for (int[] q : CanvasDraft.linePoints(lineX, lineY, ex, ey)) {
+				int px = lockP.sx() + (q[0] - lockP.face().x()) * lockP.z(), py = lockP.sy() + (q[1] - lockP.face().y()) * lockP.z();
+				g.fill(px, py, px + lockP.z(), py + lockP.z(), erase ? 0xAAFFFFFF : draft.color);
+				if (erase && lockP.z() > 2) g.fill(px + 1, py + 1, px + lockP.z() - 1, py + lockP.z() - 1, 0x88FF5A96);
+			}
+		}
+		// ホバー中のテクセル
+		if (hover != null) {
+			int tx = (int) Math.floor((mx - hover.sx()) / hover.z()), ty = (int) Math.floor((my - hover.sy()) / hover.z());
+			int px = hover.sx() + tx * hover.z(), py = hover.sy() + ty * hover.z(), z = hover.z();
+			g.fill(px, py, px + z, py + 1, PINK);
+			g.fill(px, py + z - 1, px + z, py + z, PINK);
+			g.fill(px, py, px + 1, py + z, PINK);
+			g.fill(px + z - 1, py, px + z, py + z, PINK);
+		}
+	}
+
+	private void drawItemCanvas(GuiGraphicsExtractor g, int mx, int my) {
 		// 市松模様（透明）
 		g.fill(cx, cy, cx + S, cy + S, CHECK_A);
 		for (int y = 0; y < 32; y++)
@@ -410,7 +628,37 @@ final class CanvasScreen extends Screen {
 		}
 	}
 
+	/** 防具の小さなプレビュー: 正面と背面の平面合成（1テクセル = GUI の 1px）。 */
+	private void drawArmorPreview(GuiGraphicsExtractor g, Font f) {
+		section(g, f, t("oekaki.canvas.preview.armor"), lx, prevY);
+		int x = lx + 1, y = prevY + 11;
+		for (String side : new String[] {"前", "後"}) {
+			List<ArmorSlot.Face> faces = previewFaces(draft.slot(), side);
+			int total = 0, hh = 0;
+			for (ArmorSlot.Face fc : faces) { total += fc.w(); hh = Math.max(hh, fc.h()); }
+			g.fill(x - 1, y - 1, x + total + 1, y + hh + 1, RULE);
+			g.fill(x, y, x + total, y + hh, CHECK_B);
+			int fx = x;
+			for (ArmorSlot.Face fc : faces) {
+				for (int ty = 0; ty < fc.h(); ty++) {
+					int tx = 0;
+					while (tx < fc.w()) {
+						int c = draft.get(fc.x() + tx, fc.y() + ty);
+						if ((c >>> 24) == 0) { tx++; continue; }
+						int tx2 = tx + 1;
+						while (tx2 < fc.w() && draft.get(fc.x() + tx2, fc.y() + ty) == c) tx2++;
+						g.fill(fx + tx, y + ty, fx + tx2, y + ty + 1, c | 0xFF000000);
+						tx = tx2;
+					}
+				}
+				fx += fc.w();
+			}
+			x += total + 4;
+		}
+	}
+
 	private void drawPreview(GuiGraphicsExtractor g, Font f) {
+		if (draft.armorMode) { drawArmorPreview(g, f); return; }
 		// 等倍プレビュー（絵の1マス = GUI の1px なので 32x32）。実際の色で描く
 		String label = t("oekaki.canvas.preview");
 		if (f.width(label) > lw) label = t("oekaki.canvas.preview.short");
@@ -495,13 +743,32 @@ final class CanvasScreen extends Screen {
 		lastMouseX = (int) mx;
 		lastMouseY = (int) my;
 		if (b == 0 || b == 1) {
-			// キャンバス
-			int x = cellX(mx), y = cellY(my);
-			if (CanvasDraft.inside(x, y)) {
-				unfocusHint();
-				onCanvasPress(x, y, b);
-				return true;
+			// キャンバス（防具は面の上）
+			if (draft.armorMode) {
+				Place pl = placeAt(mx, my);
+				if (pl != null) {
+					unfocusHint();
+					lockP = pl;
+					onCanvasPress(tcx(mx), tcy(my), b);
+					return true;
+				}
+			} else {
+				int x = cellX(mx), y = cellY(my);
+				if (CanvasDraft.inside(x, y)) {
+					unfocusHint();
+					onCanvasPress(x, y, b);
+					return true;
+				}
 			}
+		}
+		if (b == 0 && my < 19) {   // ヘッダーの「アイテム / 防具」
+			if (mx >= tabItemX - 3 && mx < tabItemX + tabW1 + 3) { setArmorMode(false); return true; }
+			if (mx >= tabArmorX - 3 && mx < tabArmorX + tabW2 + 3) { setArmorMode(true); return true; }
+		}
+		if (b == 0 && draft.armorMode && my >= slotRowY - 1 && my < slotRowY + 12 && mx >= cx && mx < cx + aw) {
+			int i = Math.min(3, (int) ((mx - cx) / (aw / 4)));
+			if (i != draft.slotIndex) { cancelStroke(); draft.slotIndex = i; click(); }
+			return true;
 		}
 		if (b == 0) {
 			for (int i = 0; i < 5; i++)
@@ -591,6 +858,7 @@ final class CanvasScreen extends Screen {
 		switch (tool) {
 			case TOOL_PICKER -> {
 				dragButton = -1;
+				lockP = null;
 				if (button == 1) return;
 				int c = draft.get(x, y);
 				if ((c >>> 24) == 0) return;
@@ -609,10 +877,13 @@ final class CanvasScreen extends Screen {
 				dragButton = -1;
 				int v = button == 1 ? 0 : draft.color;
 				if (v != 0 && draft.freeMode) draft.remember(v);
-				draft.apply(() -> draft.fill(x, y, v));
+				final ArmorSlot.Face fc = lockP == null ? null : lockP.face();
+				draft.apply(() -> { draft.cur().clip = fc; draft.fill(x, y, v); });   // 面をまたがない
+				lockP = null;
 			}
 			case TOOL_LINE -> {
 				draft.beginStroke();
+				draft.cur().clip = draft.armorMode && lockP != null ? lockP.face() : null;
 				if (!erase && draft.freeMode) draft.remember(draft.color);
 				lineX = x;
 				lineY = y;
@@ -620,6 +891,7 @@ final class CanvasScreen extends Screen {
 			}
 			default -> {   // ペン・消しゴム
 				draft.beginStroke();
+				draft.cur().clip = draft.armorMode && lockP != null ? lockP.face() : null;
 				if (!erase && draft.freeMode) draft.remember(draft.color);
 				draft.set(x, y, erase ? 0 : draft.color);
 			}
@@ -634,7 +906,7 @@ final class CanvasScreen extends Screen {
 		if (dragTarget == 1) { pickSv(e.x(), e.y()); return true; }
 		if (dragTarget == 2) { pickHue(e.y()); return true; }
 		if (dragButton >= 0 && !lineActive && (draft.tool == TOOL_PEN || draft.tool == TOOL_ERASER)) {
-			int x = cellX(e.x()), y = cellY(e.y());
+			int x = tcx(e.x()), y = tcy(e.y());
 			boolean erase = dragButton == 1 || draft.tool == TOOL_ERASER;
 			draft.line(lastX, lastY, x, y, erase ? 0 : draft.color);   // 速く動かしても途切れない
 			lastX = x;
@@ -650,17 +922,19 @@ final class CanvasScreen extends Screen {
 		layout();
 		if (dragTarget != 0) { dragTarget = 0; return true; }
 		if (lineActive) {
-			int x = clampCell(cellX(e.x())), y = clampCell(cellY(e.y()));
+			int x = clampX(tcx(e.x())), y = clampY(tcy(e.y()));
 			boolean erase = dragButton == 1 || draft.tool == TOOL_ERASER;
 			draft.line(lineX, lineY, x, y, erase ? 0 : draft.color);
 			draft.endStroke();
 			lineActive = false;
 			dragButton = -1;
+			lockP = null;
 			return true;
 		}
 		if (dragButton >= 0) {
 			draft.endStroke();
 			dragButton = -1;
+			lockP = null;
 			return true;
 		}
 		return super.mouseReleased(e);
@@ -692,6 +966,7 @@ final class CanvasScreen extends Screen {
 			say(Component.translatable("oekaki.canvas.error.locked", String.join("・", names)).getString());
 			return;
 		}
+		if (draft.armorMode) { submitArmor(); return; }
 		click();
 		draft.hint = draft.hint.length() > CanvasDraft.HINT_MAX ? draft.hint.substring(0, CanvasDraft.HINT_MAX) : draft.hint;
 		String hint = draft.hint.strip();
@@ -702,6 +977,34 @@ final class CanvasScreen extends Screen {
 		draft.takeForSubmit();   // 描きかけは消える（鑑定に失敗したら戻る）
 		if (rgb) ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawingRgb(argb, hint));
 		else ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(dye, hint));
+		StatusHud.set(StatusHud.JUDGING, t("oekaki.canvas.judging"));
+		Minecraft.getInstance().gui.setScreen(null);
+	}
+
+	/** 防具を SubmitArmor で送る。サバイバルは近い染料色に丸めたうえで、使えない色が混ざっていれば止める。 */
+	private void submitArmor() {
+		ArmorSlot slot = draft.slot();
+		int[] argb;
+		if (creative) {
+			argb = draft.toOpaqueArgb();
+		} else {
+			List<Integer> bad = draft.disallowedColors(allowedMask);
+			if (!bad.isEmpty()) {
+				List<String> names = new ArrayList<>();
+				for (int c : bad) names.add(t("oekaki.canvas.color." + Palette.NAMES[c]));
+				say(Component.translatable("oekaki.canvas.error.locked", String.join("・", names)).getString());
+				return;
+			}
+			byte[] idx = draft.toDyeBytes();
+			argb = new int[idx.length];
+			for (int i = 0; i < idx.length; i++) argb[i] = idx[i] < 0 ? 0 : CanvasDraft.dyeArgb(idx[i]);
+		}
+		click();
+		draft.hint = draft.hint.length() > CanvasDraft.HINT_MAX ? draft.hint.substring(0, CanvasDraft.HINT_MAX) : draft.hint;
+		String hint = draft.hint.strip();
+		ArmorSkin skin = ArmorSkin.of(slot, argb);   // 部位の外は透明に、色は最大255
+		draft.takeForSubmit();
+		ClientPlayNetworking.send(new OekakiPayloads.SubmitArmor(slot.ordinal(), skin.palette(), skin.indices(), hint));
 		StatusHud.set(StatusHud.JUDGING, t("oekaki.canvas.judging"));
 		Minecraft.getInstance().gui.setScreen(null);
 	}

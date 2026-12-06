@@ -144,6 +144,112 @@ public final class LocalJudge {
         return Math.max(0, Math.min(MAX_LOCAL_QUALITY, q));
     }
 
+    // ---------- 防具 ----------
+    static String[] armorWords(ArmorSlot slot) {
+        return switch (slot) {
+            case HEAD -> new String[]{"兜", "ヘルム", "帽子"};
+            case CHEST -> new String[]{"鎧", "胸当て", "ローブ"};
+            case LEGS -> new String[]{"すね当て", "脚甲", "ズボン"};
+            case FEET -> new String[]{"靴", "ブーツ", "具足"};
+        };
+    }
+
+    /** 防具向けの属性（色→効果）。FIRE/FREEZE/POISON は殴ってきた相手への反撃、他は着ている間の自分への効果。 */
+    static EffectType armorEffectFor(int color) {
+        return switch (color) {
+            case Palette.RED, Palette.ORANGE -> EffectType.FIRE;
+            case Palette.LIGHT_BLUE, Palette.CYAN -> EffectType.FREEZE;
+            case Palette.GREEN -> EffectType.POISON;
+            case Palette.LIME -> EffectType.SPEED;
+            case Palette.YELLOW -> EffectType.JUMP;
+            case Palette.PINK, Palette.MAGENTA -> EffectType.REGEN;
+            case Palette.WHITE, Palette.PURPLE -> EffectType.NIGHT_VISION;
+            case Palette.BLUE -> EffectType.WATER_BREATHING;
+            default -> EffectType.RESISTANCE; // 黒・茶・灰
+        };
+    }
+
+    /** 防具の絵を判定する。kind=ARMOR、damage 0、名前は「属性の言葉＋部位の言葉」。最後に Balance.clamp。 */
+    public static ItemSpec judgeArmor(ArmorSkin skin, long seed) {
+        ArmorSlot slot = skin.slot();
+        Random rnd = new Random(seed * 0x9E3779B97F4A7C15L + skin.hashCode());
+        int[] dye = new int[ArmorSkin.W * ArmorSkin.H];
+        int[] counts = new int[16];
+        int n = 0;
+        for (int i = 0; i < dye.length; i++) {
+            int c = skin.get(i % ArmorSkin.W, i / ArmorSkin.W);
+            if (c == 0) { dye[i] = -1; continue; }
+            dye[i] = Palette.nearest(c & 0xFFFFFF); counts[dye[i]]++; n++;
+        }
+        String[] words = armorWords(slot);
+        String shape = words[rnd.nextInt(words.length)];
+        if (n == 0) {
+            String nm = (rnd.nextInt(2) == 0 ? "素朴な" : "ただの") + shape;
+            return Balance.clamp(new ItemSpec(ItemKind.ARMOR, nm, "何も描かれていない、ただの" + slot.label() + "の防具。", 0, 1.0, 1, 0, List.of(), 0));
+        }
+        int quality = armorQuality(skin, dye, counts, n);
+
+        Integer[] order = new Integer[16];
+        for (int i = 0; i < 16; i++) order[i] = i;
+        Arrays.sort(order, (a, b) -> counts[b] != counts[a] ? Integer.compare(counts[b], counts[a]) : Integer.compare(a, b));
+        int bonus = quality >= 60 ? 2 : quality >= 35 ? 1 : 0;
+        List<Effect> effects = new ArrayList<>();
+        for (int i = 0; i < 16 && effects.size() < 3; i++) {
+            int c = order[i];
+            if (counts[c] == 0) break;
+            if (i > 0 && counts[c] * 100 < n * 15) break;
+            EffectType t = armorEffectFor(c);
+            boolean dup = false;
+            for (Effect e : effects) if (e.type() == t) dup = true;
+            if (dup) continue;
+            effects.add(new Effect(t, effects.isEmpty() ? 1 + bonus : 1));
+        }
+        String name;
+        if (effects.isEmpty()) name = "ただの" + shape;
+        else {
+            String[] m = MODS[effects.get(0).type().ordinal()];
+            name = m[rnd.nextInt(m.length)] + shape;
+        }
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(2, effects.size()); i++) b.append(effectPhrase(effects.get(i).type()));
+        if (b.length() == 0) b.append("素朴な味わいの");
+        b.append(slot.label()).append("を守る防具。");
+        return Balance.clamp(new ItemSpec(ItemKind.ARMOR, name, b.toString(), 0, 1.0, 1, 0, effects, quality));
+    }
+
+    /** 防具の上手さ 0..75: 部位の面を塗った割合・色数・濃淡・まとまり。単色の塗りつぶしやノイズは低い。 */
+    private static int armorQuality(ArmorSkin skin, int[] dye, int[] counts, int n) {
+        int area = 0;
+        for (ArmorSlot.Face f : skin.slot().faces()) area += f.w() * f.h();
+        double coverage = n / (double) area;
+        int colors = 0;
+        for (int c : counts) if (c >= 6) colors++;
+        int shade = 0;
+        for (int[] f : FAMILIES) { int k = 0; for (int c : f) if (counts[c] >= 6) k++; shade += Math.max(0, k - 1); }
+        shade = Math.min(4, shade);
+        int W = ArmorSkin.W, H = ArmorSkin.H, diff = 0, withMate = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            int c = dye[y * W + x];
+            if (c < 0) continue;
+            if (x + 1 < W && dye[y * W + x + 1] >= 0 && dye[y * W + x + 1] != c) diff++;
+            if (y + 1 < H && dye[(y + 1) * W + x] >= 0 && dye[(y + 1) * W + x] != c) diff++;
+            boolean mate = false;
+            for (int dy = -1; dy <= 1 && !mate; dy++) for (int dx = -1; dx <= 1; dx++) {
+                int nx = x + dx, ny = y + dy;
+                if ((dx != 0 || dy != 0) && nx >= 0 && ny >= 0 && nx < W && ny < H && dye[ny * W + nx] == c) { mate = true; break; }
+            }
+            if (mate) withMate++;
+        }
+        double t = diff / (double) n;
+        double mateFactor = Math.min(1.0, withMate / (double) n / 0.8);
+        mateFactor *= mateFactor;
+        double noiseFactor = t <= 0.4 ? 1.0 : Math.max(0.05, 1.0 - (t - 0.4) / 0.5);
+        double score = Math.min(1.0, coverage / 0.6) * 22 + Math.min(5, colors) * 4 + shade * 7 + 10;
+        if (colors <= 1 && shade == 0) score = Math.min(score, 22); // 単色ベタ塗りは頭打ち
+        int q = (int) Math.round(score * 0.9 * noiseFactor * mateFactor);
+        return Math.max(0, Math.min(MAX_LOCAL_QUALITY, q));
+    }
+
     // ---------- 色 → 属性 ----------
     static EffectType effectFor(int color, ItemKind kind) {
         boolean offense = kind == ItemKind.MELEE || kind == ItemKind.RANGED || kind == ItemKind.THROWABLE;
@@ -385,6 +491,7 @@ public final class LocalJudge {
             };
             case CHARM -> new String[]{"お守り", "指輪", "宝珠"};
             case SHIELD -> new String[]{"盾", "大盾", "丸盾"};
+            case ARMOR -> new String[]{"防具"};
         };
     }
 
@@ -401,6 +508,11 @@ public final class LocalJudge {
                         if (t == EffectType.POISON && k == ItemKind.FOOD) out.add("毒" + sh);
                     }
                 }
+            }
+        for (ArmorSlot sl : ArmorSlot.values())
+            for (String sh : armorWords(sl)) {
+                out.add("素朴な" + sh); out.add("ただの" + sh);
+                for (EffectType t : EffectType.values()) for (String m : MODS[t.ordinal()]) out.add(m + sh);
             }
         return out;
     }
@@ -447,6 +559,7 @@ public final class LocalJudge {
             case FOOD -> "食べられる品";
             case CHARM -> "持つと力が湧くお守り";
             case SHIELD -> "身を守る盾";
+            case ARMOR -> "身にまとう防具";
         };
     }
 

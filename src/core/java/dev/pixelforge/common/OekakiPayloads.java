@@ -34,6 +34,16 @@ public final class OekakiPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/** C2S（canvas 担当が送る / judge 担当が受ける）: 防具モードの絵。slot = ArmorSlot の番号、palette/indices は ArmorSkin の形式。
+	 *  サバイバルでは全画素が「解放済みの染料色の RGB と完全一致」でなければ拒否。 */
+	public record SubmitArmor(int slot, int[] palette, byte[] indices, String hint) implements CustomPacketPayload {
+		public static final Type<SubmitArmor> TYPE = new Type<>(Oekaki.id("submit_armor"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SubmitArmor> CODEC = StreamCodec.of(
+			(buf, p) -> { buf.writeVarInt(p.slot); buf.writeVarIntArray(p.palette); buf.writeByteArray(p.indices); buf.writeUtf(p.hint, 64); },
+			buf -> new SubmitArmor(buf.readVarInt(), buf.readVarIntArray(256), buf.readByteArray(dev.pixelforge.core.ArmorSkin.W * dev.pixelforge.core.ArmorSkin.H), buf.readUtf(64)));
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	/** S2C（judge 担当が送る / canvas 担当が受けて画面右上などに出す）: 鑑定の状況。state: 0=鑑定中 1=完成 2=失敗。text は日本語。 */
 	public record JudgeStatus(int state, String text) implements CustomPacketPayload {
 		public static final int JUDGING = 0, DONE = 1, FAILED = 2;
@@ -49,6 +59,7 @@ public final class OekakiPayloads {
 		PayloadTypeRegistry.serverboundPlay().register(SubmitDrawing.TYPE, SubmitDrawing.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(JudgeStatus.TYPE, JudgeStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SubmitDrawingRgb.TYPE, SubmitDrawingRgb.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(SubmitArmor.TYPE, SubmitArmor.CODEC);
 	}
 
 	private OekakiPayloads() {}
