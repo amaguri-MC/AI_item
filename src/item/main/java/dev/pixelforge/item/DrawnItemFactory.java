@@ -94,6 +94,9 @@ public final class DrawnItemFactory {
 	}
 
 	public static ItemStack create(ItemSpec spec, Drawing drawing, String author) {
+		if (spec.kind() == ItemKind.ARMOR) // 保険: 防具は createArmor からだけ。普通の絵ならお守り扱い
+			spec = new ItemSpec(ItemKind.CHARM, spec.name(), spec.description(), spec.damage(), spec.attackSpeed(),
+				spec.durability(), spec.cooldownTicks(), spec.effects(), spec.quality());
 		int count = switch (spec.kind()) { case THROWABLE -> 8; case FOOD -> 4; default -> 1; };
 		ItemStack stack = new ItemStack(ItemMod.DRAWN_ITEM, count);
 		byte[] pixels = drawing.toBytes();

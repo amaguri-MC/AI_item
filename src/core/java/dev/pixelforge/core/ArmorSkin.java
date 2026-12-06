@@ -101,5 +101,10 @@ public final class ArmorSkin {
     }
 
     @Override public boolean equals(Object o) { return o instanceof ArmorSkin s && s.slot == slot && Arrays.equals(s.argb, argb); }
-    @Override public int hashCode() { return slot.hashCode() * 31 + Arrays.hashCode(argb); }
+    private int hash; // 中身は変わらないので一度だけ計算（描画で毎フレーム使われる）
+    @Override public int hashCode() {
+        int h = hash;
+        if (h == 0) { h = slot.ordinal() * 31 + Arrays.hashCode(argb); if (h == 0) h = 1; hash = h; }
+        return h;
+    }
 }

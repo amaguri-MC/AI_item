@@ -120,9 +120,13 @@ public final class ItemEffects {
 		boolean nightVision = false;
 		List<ItemStack> stacks = new java.util.ArrayList<>(List.of(p.getMainHandItem(), p.getOffhandItem()));
 		for (net.minecraft.world.entity.EquipmentSlot slot : ARMOR_SLOTS) stacks.add(p.getItemBySlot(slot)); // 防具は着ている間
-		for (ItemStack stack : stacks) {
+		for (int si = 0; si < stacks.size(); si++) {
+			ItemStack stack = stacks.get(si);
 			ItemSpec spec = specOf(stack);
-			if (spec == null || !(holdsKind(spec.kind()) || spec.kind() == ItemKind.ARMOR)) continue;
+			if (spec == null) continue;
+			boolean inHand = si < 2;
+			// 手: 従来の持つ道具だけ（防具を手に持っても効かない）／防具スロット: 防具だけ
+			if (inHand ? !holdsKind(spec.kind()) || spec.kind() == ItemKind.ARMOR : spec.kind() != ItemKind.ARMOR) continue;
 			Mode mode = spec.kind() == ItemKind.TOOL ? Mode.HELD_TOOL : (spec.kind() == ItemKind.CHARM || spec.kind() == ItemKind.ARMOR) ? Mode.HELD_CHARM : Mode.HELD;
 			applySelfEffects(p, spec, mode, HELD_TICKS);
 			if (power(spec, EffectType.NIGHT_VISION) > 0) nightVision = true;

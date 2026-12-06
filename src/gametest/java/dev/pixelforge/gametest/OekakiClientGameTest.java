@@ -216,7 +216,7 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			String armor = server.computeOnServer(s -> {
 				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
 				StringBuilder b = new StringBuilder();
-				for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+				for (int i = 0; i < 36; i++) { // 持ち物だけ（36 以降は防具スロット）
 					ItemStack st = p.getInventory().getItem(i);
 					if (!st.has(OekakiComponents.ARMOR_SKIN)) continue;
 					b.append(st.get(OekakiComponents.ARMOR_SKIN).slot()).append(' ').append(st.get(OekakiComponents.SPEC).rank()).append(' ').append(st.getHoverName().getString()).append("; ");
@@ -225,10 +225,12 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 					p.setItemSlot(es, st.copy());
 					p.getInventory().setItem(i, ItemStack.EMPTY);
 				}
-				b.append("armorValue=").append(p.getArmorValue());
 				return b.toString();
 			});
 			log("armor: %s", armor);
+			context.waitTicks(5);
+			Integer av = server.computeOnServer(s -> Integer.valueOf(s.getPlayerList().getPlayers().get(0).getArmorValue()));
+			log("armorValue=%d", av);
 			server.runCommand("execute as @p at @s run tp @s ~ ~ ~ 0 0");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
 			context.waitTicks(20);
