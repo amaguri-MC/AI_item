@@ -86,7 +86,8 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			byte[] sw = sword().toBytes();
 			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(sw, "炎の剣")));
 			context.waitTicks(20);
-			log("no paper -> drawn=%d (expect 0)", server.computeOnServer(s -> countDrawn(s.getPlayerList().getPlayers().get(0))));
+			Integer n0 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			log("no paper -> drawn=%d (expect 0)", n0);
 			context.takeScreenshot("03_no_paper");
 
 			// 4) 用紙を持って送る → ローカル判定で剣ができ、用紙が減る
@@ -114,7 +115,8 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(110);
 			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(bb, "")));
 			context.waitTicks(40);
-			log("locked color -> drawn=%d (expect 1)", server.computeOnServer(s -> countDrawn(s.getPlayerList().getPlayers().get(0))));
+			Integer n1 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			log("locked color -> drawn=%d (expect 1)", n1);
 
 			// 6) 7種類を直接作ってホットバーに並べ、見た目を撮る
 			server.runCommand("clear @p");
