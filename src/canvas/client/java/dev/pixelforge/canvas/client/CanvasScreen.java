@@ -103,30 +103,53 @@ final class CanvasScreen extends Screen {
 
 	// ------------------------------------------------------------------ レイアウト
 
+	private boolean showKeys;
+
 	private void layout() {
+		Font f = font;
 		boolean small = height < 250;
 		int topH = 20, botH = 16;
 		int availH = height - topH - botH - 4;
-		lw = small ? 72 : 84;
 		sw = small ? 12 : 16;
-		rw = sw * 4 + 6;
-		rw = Math.max(rw, small ? 84 : 100);
 		rowH = small ? 12 : 15;
-		int maxByW = (width - lw - rw - 40) / 32;
-		cs = Math.max(3, Math.min(Math.min(availH / 32, maxByW), 16));
+		// 左列: 文字幅から計算。狭ければショートカット表記を省く
+		int maxLabel = 0, maxKey = 0;
+		for (String k : TOOL_KEYS) maxLabel = Math.max(maxLabel, f.width(t("oekaki.canvas.tool." + k)));
+		for (String k : new String[] {"undo", "redo", "clear", "flip"}) maxLabel = Math.max(maxLabel, f.width(t("oekaki.canvas." + k)));
+		maxKey = f.width("Ctrl+Z");
+		int lwShort = maxLabel + 14, lwFull = maxLabel + maxKey + 20;
+		// 右列: 見出し・注記の文字幅から計算
+		int need = sw * 4 + 6 + 2;
+		for (String k : new String[] {"colors", "preview", "hint", "submit", "submit.empty"})
+			need = Math.max(need, f.width(t("oekaki.canvas." + k)) + (k.startsWith("submit") ? 16 : 0));
+		if (!creative) need = Math.max(need, f.width(t("oekaki.canvas.paper")));
+		need = Math.max(need, f.width(t("oekaki.canvas.hint")) + f.width("32/32") + 6);
+		rw = need + 2;
+		int margin = 6, gap = 8;
+		showKeys = true;
+		lw = lwFull;
+		int maxByW = (width - lw - rw - gap * 2 - margin * 2) / 32;
+		if (maxByW < Math.min(availH / 32, 10)) {   // 狭いのでショートカット表記を省く
+			showKeys = false;
+			lw = lwShort;
+			maxByW = (width - lw - rw - gap * 2 - margin * 2) / 32;
+		}
+		cs = Math.max(2, Math.min(Math.min(availH / 32, maxByW), 16));
 		S = cs * 32;
-		cx = Math.max(lw + 14, (width - S) / 2);
+		int free = width - lw - rw - gap * 2 - S;
+		cx = lw + gap + Math.max(margin, free / 2);
+		if (cx + S + gap + rw > width) cx = Math.max(lw + gap, width - rw - gap - S);
 		cy = topH + Math.max(0, (availH - S) / 2) + 2;
-		lx = cx - 8 - lw;
-		rx = cx + S + 8;
-		int ty = Math.max(topH + 4, cy);
-		toolY = ty;
+		lx = Math.max(2, cx - gap - lw);
+		rx = cx + S + gap;
+		toolY = Math.max(topH + 4, cy);
 		editY = toolY + 11 + 5 * rowH + 8;
-		palY = ty;
+		// 右列は右上のトースト（レシピ解禁など）を避けて少し下から始める
+		palY = Math.max(toolY, 36);
 		prevY = palY + 11 + 4 * (sw + 2) + 4;
 		hintY = prevY + 11 + 34;
 		btnH = small ? 16 : 20;
-		btnY = hintY + 11 + 14 + 6;
+		btnY = hintY + 11 + 16;
 	}
 
 	// ------------------------------------------------------------------ 描画
@@ -222,7 +245,7 @@ final class CanvasScreen extends Screen {
 		for (int i = 0; i < 5; i++) {
 			int y = toolY + 11 + i * rowH;
 			boolean sel = draft.tool == i, hover = inRow(mx, my, y);
-			row(g, f, y, t("oekaki.canvas.tool." + TOOL_KEYS[i]), TOOL_SHORTCUT[i], sel, hover, true);
+			row(g, f, y, t("oekaki.canvas.tool." + TOOL_KEYS[i]), showKeys ? TOOL_SHORTCUT[i] : "", sel, hover, true);
 		}
 		section(g, f, t("oekaki.canvas.edit"), lx, editY);
 		String[] names = {"undo", "redo", "clear", "flip"};
@@ -230,7 +253,7 @@ final class CanvasScreen extends Screen {
 		for (int i = 0; i < 4; i++) {
 			int y = editY + 11 + i * rowH;
 			boolean on = switch (i) { case 0 -> draft.canUndo(); case 1 -> draft.canRedo(); default -> true; };
-			row(g, f, y, t("oekaki.canvas." + names[i]), keys[i], false, on && inRow(mx, my, y), on);
+			row(g, f, y, t("oekaki.canvas." + names[i]), showKeys ? keys[i] : "", false, on && inRow(mx, my, y), on);
 		}
 	}
 
@@ -324,7 +347,7 @@ final class CanvasScreen extends Screen {
 		hintBox.extractRenderState(g, mx, my, partial);
 		g.fill(rx, ey + 13, rx + rw, ey + 14, hintBox.isFocused() ? PINK : INK);
 		String cnt = draft.hint.length() + "/" + CanvasDraft.HINT_MAX;
-		g.text(f, cnt, rx + rw - f.width(cnt), ey + 16, FAINT, false);
+		g.text(f, cnt, rx + rw - f.width(cnt), hintY, FAINT, false);
 
 		// 完成！ボタン
 		boolean can = !draft.isEmpty();

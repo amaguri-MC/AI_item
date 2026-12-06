@@ -120,6 +120,9 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 
 			// 6) 7種類を直接作ってホットバーに並べ、見た目を撮る
 			server.runCommand("clear @p");
+			server.runCommand("execute as @p at @s run fill ~-4 ~-1 ~-4 ~4 ~-1 ~4 minecraft:smooth_stone");
+			server.runCommand("execute as @p at @s run fill ~-4 ~ ~-4 ~4 ~4 ~4 minecraft:air");
+			server.runCommand("execute as @p at @s run tp @s ~ ~ ~ 0 0");
 			server.runOnServer(s -> {
 				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
 				ItemKind[] kinds = ItemKind.values();
@@ -133,11 +136,20 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			});
 			context.waitTicks(20);
 			context.takeScreenshot("06_hotbar_firstperson");
+			server.runCommand("execute as @p run item replace entity @s weapon.offhand with minecraft:diamond_sword");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
 			context.waitTicks(10);
-			context.takeScreenshot("07_thirdperson");
+			context.takeScreenshot("07_thirdperson_front");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK));
+			context.waitTicks(10);
+			context.takeScreenshot("07b_thirdperson_back");
+			server.runOnServer(s -> s.getPlayerList().getPlayers().get(0).getInventory().setSelectedSlot(4));
+			context.waitTicks(10);
+			context.takeScreenshot("07c_thirdperson_back_food");
+			server.runOnServer(s -> s.getPlayerList().getPlayers().get(0).getInventory().setSelectedSlot(0));
+			server.runCommand("execute as @p run item replace entity @s weapon.offhand with minecraft:air");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
-			server.runCommand("execute as @p at @s run summon minecraft:item ~2 ~1 ~ {Item:{id:\"minecraft:stone\",count:1}}");
+			server.runCommand("execute as @p at @s run tp @s ~ ~ ~ 0 55");
 			server.runOnServer(s -> {
 				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
 				p.drop(p.getInventory().getItem(5).copy(), false);

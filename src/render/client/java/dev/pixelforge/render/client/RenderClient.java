@@ -39,6 +39,6 @@ public final class RenderClient implements ClientModInitializer {
 			}
 		}));
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> DrawingTextures.tick());
-		ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> DrawingTextures.releaseAll());
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> mc.execute(DrawingTextures::releaseAll)); // 切断イベントは通信スレッドで来るので描画スレッドへ回す
 	}
 }
