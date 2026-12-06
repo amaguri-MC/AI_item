@@ -63,6 +63,10 @@ final class CanvasScreen extends Screen {
 	private List<Place> places = List.of();
 	private Place lockP;                    // 操作を始めた面（防具）
 	private int slotRowY, tabItemX, tabArmorX, tabW1, tabW2;
+	private final Armor3DView view3 = new Armor3DView();
+	private boolean rotating;
+	private int vx, vy, V, ctlY;
+	private final int[] ctlX = new int[4], ctlW = new int[4];   // 0=3D 1=展開図 2=正面に戻す 3=マネキン
 	private int aw, ah;                    // 防具の展開図を置く領域の大きさ
 
 	CanvasScreen(int allowedMask, boolean creative) {
@@ -139,6 +143,7 @@ final class CanvasScreen extends Screen {
 	@Override
 	public void removed() {
 		cancelStroke();
+		view3.close();   // DynamicTexture を必ず解放
 	}
 
 	private void click() {
@@ -204,6 +209,8 @@ final class CanvasScreen extends Screen {
 			cx = lw + gap + margin;
 			aw = Math.max(S, width - cx - gap - rw - margin);
 			ah = Math.max(S, height - botH - 4 - cy);
+			ctlY = cy + ah - 11;
+			ah -= 13;                       // 下に「3D / 展開図」などの操作の行
 		}
 		lx = Math.max(2, cx - gap - lw);
 		rx = cx + aw + gap;
@@ -228,7 +235,16 @@ final class CanvasScreen extends Screen {
 		hintY = contentY + contentH + 6;
 		btnH = small ? 16 : 20;
 		btnY = hintY + 11 + 16;
-		places = draft.armorMode ? armorLayout() : List.of();
+		places = draft.armorMode && !draft.view3d ? armorLayout() : List.of();
+		if (draft.armorMode) {
+			V = Math.min(aw, ah);
+			vx = cx + (aw - V) / 2;
+			vy = cy;
+			String[] labs = {t("oekaki.canvas.view.3d"), t("oekaki.canvas.view.flat"), t("oekaki.canvas.view.reset"),
+				t(draft.body ? "oekaki.canvas.view.body.on" : "oekaki.canvas.view.body.off")};
+			int x = cx;
+			for (int i = 0; i < 4; i++) { ctlX[i] = x; ctlW[i] = f.width(labs[i]); x += ctlW[i] + (i == 1 ? 18 : 10); }
+		}
 	}
 
 	// ------------------------------------------------------------------ 防具の展開図
@@ -306,10 +322,21 @@ final class CanvasScreen extends Screen {
 		return clampCell(v);
 	}
 
+	private boolean is3d() { return draft.armorMode && draft.view3d; }
+
+	private void setView3d(boolean on) {
+		if (draft.view3d == on) return;
+		cancelStroke();
+		draft.view3d = on;
+		if (on && draft.tool == TOOL_LINE) draft.tool = TOOL_PEN;   // 直線は3Dでは使えない
+		click();
+	}
+
 	private void setArmorMode(boolean armor) {
 		if (draft.armorMode == armor) return;
 		cancelStroke();
 		draft.armorMode = armor;
+		if (armor && draft.view3d && draft.tool == TOOL_LINE) draft.tool = TOOL_PEN;
 		click();
 	}
 
@@ -319,6 +346,7 @@ final class CanvasScreen extends Screen {
 		lineActive = false;
 		dragTarget = 0;
 		lockP = null;
+		rotating = false;
 	}
 
 	/** 前/後のプレビューに並べる面（頭=頭 / 胴=腕・体・腕 / 脚=脚 x2 / 足=足 x2）。 */
@@ -373,12 +401,15 @@ final class CanvasScreen extends Screen {
 	}
 
 	private void drawCanvas(GuiGraphicsExtractor g, int mx, int my) {
-		if (draft.armorMode) drawArmorCanvas(g, mx, my); else drawItemCanvas(g, mx, my);
+		if (draft.armorMode) {
+			drawArmorHeader(g, mx, my);
+			if (draft.view3d) drawArmor3D(g, mx, my); else drawArmorCanvas(g, mx, my);
+		} else drawItemCanvas(g, mx, my);
 	}
 
-	private void drawArmorCanvas(GuiGraphicsExtractor g, int mx, int my) {
+	/** 部位の切替（頭 / 胴 / 脚 / 足）と、下の「3D / 展開図」「正面に戻す」「マネキン」の行。 */
+	private void drawArmorHeader(GuiGraphicsExtractor g, int mx, int my) {
 		Font f = font;
-		// 部位の切替（頭 / 胴 / 脚 / 足）
 		int cw = aw / 4;
 		for (int i = 0; i < 4; i++) {
 			String lab = ArmorSlot.values()[i].label();
@@ -388,6 +419,35 @@ final class CanvasScreen extends Screen {
 			if (sel) g.fill(x, slotRowY + 10, x + f.width(lab), slotRowY + 11, PINK);
 		}
 		g.fill(cx, cy - 3, cx + aw, cy - 2, RULE);
+		boolean v3 = draft.view3d;
+		String[] labs = {t("oekaki.canvas.view.3d"), t("oekaki.canvas.view.flat"), t("oekaki.canvas.view.reset"),
+			t(draft.body ? "oekaki.canvas.view.body.on" : "oekaki.canvas.view.body.off")};
+		for (int i = 0; i < 4; i++) {
+			if (i >= 2 && !v3) break;
+			boolean sel = (i == 0 && v3) || (i == 1 && !v3);
+			boolean hov = my >= ctlY - 1 && my < ctlY + 11 && mx >= ctlX[i] && mx < ctlX[i] + ctlW[i];
+			int col = sel ? INK : hov ? PINK : MUTED;
+			g.text(f, labs[i], ctlX[i], ctlY, col, false);
+			if (sel) g.fill(ctlX[i], ctlY + 10, ctlX[i] + ctlW[i], ctlY + 11, PINK);
+		}
+		g.fill(cx, ctlY - 2, cx + aw, ctlY - 1, RULE);
+	}
+
+	/** 3D 表示: 領域いっぱいの正方形に Armor3D の結果を貼る。 */
+	private void drawArmor3D(GuiGraphicsExtractor g, int mx, int my) {
+		int hover = rotating ? -1 : view3.pickAt(mx, my, vx, vy, V);
+		if (hover >= 0 && !draft.cur().ok(hover & 127, hover >> 7)) hover = -1;
+		view3.sync(draft.slot(), V, draft.cur().px, draft.yaw, draft.pitch, draft.zoom, draft.body, hover);
+		g.fill(vx, vy, vx + V, vy + V, 0xFFFFFBEF);
+		view3.draw(g, vx, vy, V);
+		g.fill(vx - 1, vy - 1, vx + V + 1, vy, INK);
+		g.fill(vx - 1, vy + V, vx + V + 1, vy + V + 1, INK);
+		g.fill(vx - 1, vy, vx, vy + V, INK);
+		g.fill(vx + V, vy, vx + V + 1, vy + V, INK);
+	}
+
+	private void drawArmorCanvas(GuiGraphicsExtractor g, int mx, int my) {
+		Font f = font;
 		Place hover = lineActive ? null : placeAt(mx, my);
 		for (Place p : places) {
 			ArmorSlot.Face fc = p.face();
@@ -513,7 +573,8 @@ final class CanvasScreen extends Screen {
 		for (int i = 0; i < 5; i++) {
 			int y = toolY + 11 + i * rowH;
 			boolean sel = draft.tool == i, hover = inRow(mx, my, y);
-			row(g, f, y, t("oekaki.canvas.tool." + TOOL_KEYS[i]), showKeys ? TOOL_SHORTCUT[i] : "", sel, hover, true);
+			boolean en = !(i == TOOL_LINE && is3d());   // 直線は3Dでは押せない
+			row(g, f, y, t("oekaki.canvas.tool." + TOOL_KEYS[i]), showKeys ? TOOL_SHORTCUT[i] : "", sel && en, hover && en, en);
 		}
 		section(g, f, t("oekaki.canvas.edit"), lx, editY);
 		String[] names = {"undo", "redo", "clear", "flip"};
@@ -742,9 +803,28 @@ final class CanvasScreen extends Screen {
 		int b = e.button();
 		lastMouseX = (int) mx;
 		lastMouseY = (int) my;
+		if (b == 0 && draft.armorMode && my >= ctlY - 1 && my < ctlY + 11) {   // 「3D / 展開図」「正面に戻す」「マネキン」
+			for (int i = 0; i < (draft.view3d ? 4 : 2); i++) {
+				if (mx < ctlX[i] - 2 || mx >= ctlX[i] + ctlW[i] + 2) continue;
+				switch (i) {
+					case 0 -> setView3d(true);
+					case 1 -> setView3d(false);
+					case 2 -> { click(); draft.yaw = 0; draft.pitch = 0; draft.zoom = 1; }
+					default -> { click(); draft.body = !draft.body; }
+				}
+				return true;
+			}
+		}
 		if (b == 0 || b == 1) {
-			// キャンバス（防具は面の上）
-			if (draft.armorMode) {
+			// キャンバス（防具は3D表示か面の上）
+			if (draft.armorMode && draft.view3d) {
+				if (mx >= vx && mx < vx + V && my >= vy && my < vy + V) {
+					unfocusHint();
+					if (b == 1) { rotating = true; return true; }      // 右ドラッグ=回転
+					onPress3d(view3.pickAt(mx, my, vx, vy, V));        // 左=塗る
+					return true;
+				}
+			} else if (draft.armorMode) {
 				Place pl = placeAt(mx, my);
 				if (pl != null) {
 					unfocusHint();
@@ -845,8 +925,47 @@ final class CanvasScreen extends Screen {
 	}
 
 	private void selectTool(int i) {
+		if (i == TOOL_LINE && is3d()) { say(t("oekaki.canvas.tip.line3d")); return; }
 		click();
 		draft.tool = i;
+	}
+
+	private boolean valid3d(int texel) { return texel >= 0 && draft.cur().ok(texel & 127, texel >> 7); }
+
+	/** 3D での左クリック。pick したテクセルに対して道具を使う。 */
+	private void onPress3d(int texel) {
+		int tool = draft.tool;
+		if (!valid3d(texel)) { if (tool == TOOL_PEN || tool == TOOL_ERASER) { draft.beginStroke(); dragButton = 0; } return; }
+		int tx = texel & 127, ty = texel >> 7;
+		switch (tool) {
+			case TOOL_PICKER -> pickValue(draft.get(tx, ty));
+			case TOOL_FILL -> {
+				if (draft.freeMode) draft.remember(draft.color);
+				draft.apply(() -> draft.fill(tx, ty, draft.color));   // 同じ面の中だけ
+			}
+			case TOOL_LINE -> say(t("oekaki.canvas.tip.line3d"));
+			default -> {
+				draft.beginStroke();
+				dragButton = 0;
+				if (tool == TOOL_PEN && draft.freeMode) draft.remember(draft.color);
+				draft.set(tx, ty, tool == TOOL_ERASER ? 0 : draft.color);
+			}
+		}
+	}
+
+	/** スポイトで拾った色を選ぶ（染料モードでは近い染料色に丸め、使えない色なら選べない）。 */
+	private void pickValue(int c) {
+		if ((c >>> 24) == 0) return;
+		if (draft.freeMode) {
+			draft.setColor(c);
+		} else {
+			int di = CanvasDraft.nearestDye(c);
+			if (!allowed(di)) { say(t("oekaki.canvas.color." + Palette.NAMES[di]) + "：" + t("oekaki.canvas.locked")); return; }
+			draft.setColor(CanvasDraft.dyeArgb(di));
+		}
+		syncHex();
+		draft.tool = TOOL_PEN;
+		click();
 	}
 
 	private void onCanvasPress(int x, int y, int button) {
@@ -903,6 +1022,22 @@ final class CanvasScreen extends Screen {
 		layout();
 		lastMouseX = (int) e.x();
 		lastMouseY = (int) e.y();
+		if (rotating) {
+			draft.yaw += dx * 0.8;
+			draft.pitch = Math.max(-80, Math.min(80, draft.pitch - dy * 0.8));   // 上下は ±80 度で止める
+			return true;
+		}
+		if (is3d() && dragButton >= 0 && (draft.tool == TOOL_PEN || draft.tool == TOOL_ERASER)) {
+			// 速く動かしても途切れないよう、前回の位置との間を 1px ごとに pick して塗る
+			int steps = Math.max(1, (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
+			boolean erase = draft.tool == TOOL_ERASER;
+			for (int i = 1; i <= steps; i++) {
+				double ix = e.x() - dx + dx * i / steps, iy = e.y() - dy + dy * i / steps;
+				int texel = view3.pickAt(ix, iy, vx, vy, V);
+				if (valid3d(texel)) draft.set(texel & 127, texel >> 7, erase ? 0 : draft.color);
+			}
+			return true;
+		}
 		if (dragTarget == 1) { pickSv(e.x(), e.y()); return true; }
 		if (dragTarget == 2) { pickHue(e.y()); return true; }
 		if (dragButton >= 0 && !lineActive && (draft.tool == TOOL_PEN || draft.tool == TOOL_ERASER)) {
@@ -921,6 +1056,7 @@ final class CanvasScreen extends Screen {
 	public boolean mouseReleased(MouseButtonEvent e) {
 		layout();
 		if (dragTarget != 0) { dragTarget = 0; return true; }
+		if (rotating) { rotating = false; return true; }
 		if (lineActive) {
 			int x = clampX(tcx(e.x())), y = clampY(tcy(e.y()));
 			boolean erase = dragButton == 1 || draft.tool == TOOL_ERASER;
@@ -938,6 +1074,15 @@ final class CanvasScreen extends Screen {
 			return true;
 		}
 		return super.mouseReleased(e);
+	}
+
+	@Override
+	public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+		if (is3d() && mx >= vx && mx < vx + V && my >= vy && my < vy + V) {
+			draft.zoom = Math.max(0.6, Math.min(3.0, draft.zoom * Math.pow(1.1, sy)));   // ホイール=拡大（0.6〜3）
+			return true;
+		}
+		return super.mouseScrolled(mx, my, sx, sy);
 	}
 
 	@Override

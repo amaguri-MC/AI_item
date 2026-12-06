@@ -137,6 +137,9 @@ final class CanvasDraft {
 	final Layer item = new Layer(null);
 	final Layer[] armor = {new Layer(ArmorSlot.HEAD), new Layer(ArmorSlot.CHEST), new Layer(ArmorSlot.LEGS), new Layer(ArmorSlot.FEET)};
 	boolean armorMode = false;
+	boolean view3d = true;               // 防具は既定で3D表示（false なら展開図）
+	double yaw = 25, pitch = 10, zoom = 1;   // 3D の視点
+	boolean body = true;                 // マネキン表示
 	int slotIndex = 0;
 
 	String hint = "";

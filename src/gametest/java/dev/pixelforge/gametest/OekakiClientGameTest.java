@@ -239,6 +239,25 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(10);
 			context.takeScreenshot("12_armor_back");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+
+			// 10) 防具の3D画面（胴に市松、正面と斜め、マネキンあり）と展開図
+			int[] tex3 = new int[dev.pixelforge.core.ArmorSkin.W * dev.pixelforge.core.ArmorSkin.H];
+			for (int y = 0; y < dev.pixelforge.core.ArmorSkin.H; y++) for (int x = 0; x < dev.pixelforge.core.ArmorSkin.W; x++)
+				tex3[y * dev.pixelforge.core.ArmorSkin.W + x] = ((x / 4) + (y / 4)) % 2 == 0 ? 0xFFE0A030 : 0xFF3050C0;
+			int[] tex3c = dev.pixelforge.core.ArmorSkin.of(dev.pixelforge.core.ArmorSlot.CHEST, tex3).argb();
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(true, 1, dev.pixelforge.core.ArmorSlot.CHEST.ordinal(), tex3c, 0, 0));
+			context.waitTicks(20);
+			context.takeScreenshot("13_armor3d_front");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(true, 1, dev.pixelforge.core.ArmorSlot.CHEST.ordinal(), tex3c, 35, 25));
+			context.waitTicks(20);
+			context.takeScreenshot("14_armor3d_angle");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(false, 1, dev.pixelforge.core.ArmorSlot.HEAD.ordinal(), null, -30, 15));
+			context.waitTicks(20);
+			context.takeScreenshot("15_armor3d_head_survival_empty");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openForTest(true, 2, dev.pixelforge.core.ArmorSlot.LEGS.ordinal(), null, 0, 0));
+			context.waitTicks(20);
+			context.takeScreenshot("16_armor_unfold_legs");
+			context.runOnClient(mc -> mc.gui.setScreen(null));
 			log("done");
 		}
 	}

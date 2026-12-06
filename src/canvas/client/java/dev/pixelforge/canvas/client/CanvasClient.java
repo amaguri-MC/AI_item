@@ -25,6 +25,25 @@ public class CanvasClient implements ClientModInitializer {
 		HudElementRegistry.attachElementAfter(VanillaHudElements.MISC_OVERLAYS, Oekaki.id("judge_status"), new StatusHud());
 	}
 
+	/**
+	 * gametest 用の入口（クライアントスレッドから呼ぶ）。描きかけを設定してキャンバスを開く。
+	 * mode: 0=アイテム 1=防具3D 2=防具展開図。slot: ArmorSlot の番号。armorTex: 128x64 ARGB（null 可）。
+	 */
+	public static void openForTest(boolean creative, int mode, int slot, int[] armorTex, double yaw, double pitch) {
+		CanvasDraft d = CanvasDraft.CURRENT;
+		d.armorMode = mode != 0;
+		d.view3d = mode != 2;
+		d.slotIndex = Math.max(0, Math.min(3, slot));
+		d.yaw = yaw;
+		d.pitch = Math.max(-80, Math.min(80, pitch));
+		if (armorTex != null) {
+			int[] px = d.armor[d.slotIndex].px;
+			System.arraycopy(armorTex, 0, px, 0, Math.min(px.length, armorTex.length));
+		}
+		int mask = creative ? 0xFFFF : 0x8001;   // サバイバルは白と黒だけ
+		Minecraft.getInstance().gui.setScreen(new CanvasScreen(mask, creative));
+	}
+
 	private static void onOpen(OekakiPayloads.OpenCanvas p) {
 		Minecraft mc = Minecraft.getInstance();
 		Screen s = mc.gui.screen();
