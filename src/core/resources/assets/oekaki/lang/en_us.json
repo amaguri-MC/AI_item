@@ -24,6 +24,7 @@
   "oekaki.canvas.error.locked": "まだ使えない色が混ざっています（%s色）",
   "oekaki.canvas.flip": "左右反転",
   "oekaki.canvas.help": "左クリック: 描く　右クリック: 消す　ドラッグで続けて描けるよ　Esc: とじる（絵は残る）",
+  "oekaki.canvas.help3d": "左ドラッグ: 塗る　右ドラッグ: 回す　ホイール: 拡大　Esc: とじる（絵は残る）",
   "oekaki.canvas.hex": "色コード",
   "oekaki.canvas.hint": "名前ヒント（任意）",
   "oekaki.canvas.hint.empty": "例: ほのおのつるぎ",

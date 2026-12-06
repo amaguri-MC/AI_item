@@ -791,7 +791,7 @@ final class CanvasScreen extends Screen {
 	private void drawFooter(GuiGraphicsExtractor g, Font f) {
 		g.fill(8, height - 15, width - 8, height - 14, INK);
 		boolean show = System.currentTimeMillis() < msgUntil && !msg.isEmpty();
-		g.text(f, show ? msg : t("oekaki.canvas.help"), 10, height - 11, show ? 0xFFD02840 : INK, false);
+		g.text(f, show ? msg : t(is3d() ? "oekaki.canvas.help3d" : "oekaki.canvas.help"), 10, height - 11, show ? 0xFFD02840 : INK, false);
 	}
 
 	// ------------------------------------------------------------------ 入力
