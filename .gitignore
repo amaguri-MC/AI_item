@@ -3,5 +3,5 @@ build/
 run/
 *.class
 out/
-agent/
-core/
+/agent/
+/core/

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "oekaki",
+  "version": "${version}",
+  "name": "お絵かきアイテム",
+  "description": "描いたドット絵がAIの鑑定で効果つきアイテムになる",
+  "authors": [
+    "amaguri-MC"
+  ],
+  "license": "All-Rights-Reserved",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.pixelforge.common.Oekaki",
+      "dev.pixelforge.item.ItemMod",
+      "dev.pixelforge.judge.JudgeMod",
+      "dev.pixelforge.colors.ColorsMod"
+    ],
+    "client": [
+      "dev.pixelforge.canvas.client.CanvasClient",
+      "dev.pixelforge.render.client.RenderClient"
+    ]
+  },
+  "mixins": [
+    "oekaki.item.mixins.json",
+    {
+      "config": "oekaki.item.client.mixins.json",
+      "environment": "client"
+    },
+    "oekaki.canvas.mixins.json",
+    {
+      "config": "oekaki.canvas.client.mixins.json",
+      "environment": "client"
+    },
+    "oekaki.judge.mixins.json",
+    {
+      "config": "oekaki.judge.client.mixins.json",
+      "environment": "client"
+    },
+    "oekaki.colors.mixins.json",
+    {
+      "config": "oekaki.colors.client.mixins.json",
+      "environment": "client"
+    },
+    "oekaki.render.mixins.json",
+    {
+      "config": "oekaki.render.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.2",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
