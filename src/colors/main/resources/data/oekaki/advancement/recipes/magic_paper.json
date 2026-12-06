@@ -1,0 +1,10 @@
+{
+  "criteria": {
+    "has_paper": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [ { "items": "minecraft:paper" } ] }
+    }
+  },
+  "requirements": [ [ "has_paper" ] ],
+  "rewards": { "recipes": [ "oekaki:magic_paper" ] }
+}

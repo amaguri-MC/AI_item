@@ -1,0 +1,69 @@
+# render 担当メモ（T6）
+
+## 選んだ方式: (b) SpecialModelRenderer。ただしコーデックは登録せず、Fabric の modifyItemModelAfterBake で差し込む
+
+1. `assets/oekaki/items/drawn_item.json` は普通の `minecraft:model` で、`oekaki:item/drawn_item` を指す。
+   このモデルは親が `minecraft:item/handheld`（バニラ剣と同じ持ち方）で、テクスチャは「？」の紙（`textures/item/drawn_item.png`）。
+2. `RenderClient` が `ModelLoadingPlugin.register` を呼び、`Context.modifyItemModelAfterBake()` に登録する。
+   `itemId == oekaki:drawn_item` のとき、`new SpecialModelWrapper.Unbaked(oekaki:item/drawn_item, Optional.empty(), DrawingSpecialRenderer.Unbaked.INSTANCE).bake(ctx.bakingContext(), ctx.transformation())`
+   を作り、`DrawnItemModel` で包んで返す。
+3. `DrawingSpecialRenderer.extractArgument(ItemStack)` が `OekakiComponents.DRAWING` を読み、`DrawingTextures.handle(bytes)` で
+   「動的テクスチャの Identifier ＋ 押し出し形状」を得る。`submit` で `SubmitNodeCollector.submitCustomGeometry(pose, RenderTypes.entityCutout(tex), …)` を使って
+   表・裏（全面 1 枚ずつ、透明はカットアウト）＋不透明ピクセルの縁ごとの側面を描く（バニラ item/generated と同じ厚み 7.5/16..8.5/16）。
+   エンチャントの光沢は `RenderTypes.entityGlint()` で同じ形状をもう一度。
+
+### この方式にした理由
+- `ItemModels.ID_MAPPER` も `SpecialModelRenderers.ID_MAPPER` も **private**（apidump で確認）。独自の `type` を json に書く (a) 案や、json で `minecraft:special` から独自 renderer を呼ぶ案は、Mixin/AW なしでは登録できない。
+- Fabric の `modifyItemModelAfterBake` なら登録不要で、焼き上がった ItemModel を直接差し替えられる。土台モデルは drawn_item.json がすでに参照している
+  `oekaki:item/drawn_item` と同じなので、依存解決（resolveDependencies）も済んでいる。
+- `SpecialModelWrapper` を使うので、持ち方（display）・GUI ライト・パーティクル・extents はバニラが土台モデルから取る。インベントリ・一人称/三人称の手・地面・額縁は
+  すべて `ItemModelResolver` → この ItemModel → `ItemStackRenderState` の同じ経路なので、どこでも同じ絵になる。
+- 差し替えが失敗しても（例外はログして元のモデルを返す）、元の json モデル＝「？」の紙がそのまま出る。
+
+## 壊れた絵 / 絵なし
+- `DRAWING` が null・長さ 1024 以外・全部透明 → `FallbackDrawing`（「？」の紙、32x32。PNG と同じ絵を Java でも持つ）を動的テクスチャにして描く。
+- 動的テクスチャが作れない（レンダースレッド外・例外）→ リソースの `oekaki:textures/item/drawn_item.png` を同じ形状で描く。
+- `DrawnItemModel.update` で例外が出たら元モデルで描く。
+
+## テクスチャのリーク対策（DrawingTextures）
+- 内容（Drawing.of で正規化した 1024 バイト）の FNV-1a 64bit で `oekaki:dynamic/drawing_<16桁hex>` を作る。衝突時は中身を比べて番号をずらす。
+- 同じ配列インスタンスは `WeakHashMap<byte[], Identifier>`（配列は同一性で比較される）で毎フレームのハッシュを省く。
+- 使うたび `lastUsed` を更新。`ClientTickEvents.END_CLIENT_TICK` → `DrawingTextures.tick()`：10 秒ごとに 60 秒使われていないものを `TextureManager.release`。
+  256 枚を超えたら、直近 1 秒に使っていないものから古い順に即解放（キャンバスのプレビューで量産されても溜まらない）。
+- `ClientPlayConnectionEvents.DISCONNECT` で全部解放。
+- GUI のアイテム画像キャッシュ用に、`ItemStackRenderState.appendModelIdentityElement(Handle)` を足す（Handle の equals は Identifier だけ）。
+
+## 使った 26.2 の API（すべて /home/claude/apidump で確認）
+minecraft-client:
+- `net.minecraft.client.renderer.item.SpecialModelWrapper$Unbaked(Identifier, Optional<Transformation>, SpecialModelRenderer$Unbaked<?>)`, `.bake(ItemModel$BakingContext, Matrix4fc)`
+- `net.minecraft.client.renderer.item.ItemModel#update(ItemStackRenderState, ItemStack, ItemModelResolver, ItemDisplayContext, ClientLevel, ItemOwner, int)`
+- `net.minecraft.client.renderer.item.ItemStackRenderState#appendModelIdentityElement(Object)`
+- `net.minecraft.client.renderer.special.SpecialModelRenderer<T>`: `submit(T, PoseStack, SubmitNodeCollector, int, int, boolean, int)`, `getExtents(Consumer<Vector3fc>)`, `extractArgument(ItemStack)`
+- `net.minecraft.client.renderer.special.SpecialModelRenderer$Unbaked<T>`: `bake(SpecialModelRenderer$BakingContext)`, `type()`
+- `net.minecraft.client.renderer.SubmitNodeCollector`（`OrderedSubmitNodeCollector#submitCustomGeometry(PoseStack, RenderType, SubmitNodeCollector$CustomGeometryRenderer)`）、`CustomGeometryRenderer#render(PoseStack$Pose, VertexConsumer)`
+- `net.minecraft.client.renderer.rendertype.RenderTypes#entityCutout(Identifier)`, `#entityGlint()`
+- `com.mojang.blaze3d.vertex.VertexConsumer#addVertex(PoseStack$Pose, float, float, float)`, `setColor(int)`, `setUv(float, float)`, `setOverlay(int)`, `setLight(int)`, `setNormal(PoseStack$Pose, float, float, float)`
+- `com.mojang.blaze3d.platform.NativeImage(int, int, boolean)`, `#setPixel(int, int, int)`（ARGB）, `#close()`
+- `net.minecraft.client.renderer.texture.DynamicTexture(Supplier<String>, NativeImage)`, `#upload()`
+- `net.minecraft.client.renderer.texture.TextureManager#register(Identifier, AbstractTexture)`, `#release(Identifier)`
+- `net.minecraft.client.Minecraft#getInstance()`, `#getTextureManager()`
+- `com.mojang.blaze3d.systems.RenderSystem#isOnRenderThread()`
+minecraft:
+- `net.minecraft.resources.Identifier#fromNamespaceAndPath`, `#getPath`、`net.minecraft.world.item.ItemStack#get(DataComponentType)`
+fabric:
+- `net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin#register`, `ModelLoadingPlugin$Context#modifyItemModelAfterBake()`
+- `ModelModifier$AfterBakeItem#modifyModelAfterBake(ItemModel, ModelModifier$AfterBakeItem$Context)`、Context の `itemId()`, `bakingContext()`, `transformation()`
+- `net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents#END_CLIENT_TICK`
+- `net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents#DISCONNECT`
+apidump に無いもの（DFU/ライブラリ）:
+- `com.mojang.serialization.MapCodec.unit(A)`（DFU。バニラの EmptyModel 等が同じ書き方。type() は直列化されないので実際には呼ばれない）
+- `org.slf4j.LoggerFactory`、`org.joml.Vector3f`
+
+## 確かめたこと（ここで）
+- `FallbackDrawing` / `DrawnGeometry` は MC 非依存。javac で単体テスト: 1 ピクセルの絵で 6 面、全四角形の巻き順と法線が一致、Java の「？」と PNG の絵が一致。
+- 他はビルドできないので CI 待ち。
+
+## 不確かな点
+- `RenderTypes.entityCutout` は両面描画（カリング無し）。裏面の四角形もあるので見た目は問題ないはずだが、`itemCutout` の方がバニラのアイテムに近い光り方かもしれない（頂点形式が未確認のため entityCutout を選んだ）。
+- 壊すときのパーティクルは土台モデル（「？」の紙）のテクスチャになる。
+- `SpecialModelWrapper.update` が引数を identity に足すかはバイトコード本体が見えないため不明 → `DrawnItemModel` で必ず足している（重複しても害なし）。

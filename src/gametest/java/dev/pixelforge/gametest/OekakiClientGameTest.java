@@ -1,0 +1,155 @@
+package dev.pixelforge.gametest;
+
+import dev.pixelforge.common.OekakiAttachments;
+import dev.pixelforge.common.OekakiComponents;
+import dev.pixelforge.common.OekakiPayloads;
+import dev.pixelforge.core.Drawing;
+import dev.pixelforge.core.ItemKind;
+import dev.pixelforge.core.ItemSpec;
+import dev.pixelforge.core.Palette;
+import dev.pixelforge.item.DrawnItemFactory;
+import java.util.List;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+
+/** 実機の通し確認。ログは OEKAKI_TEST、スクショは run/screenshots。CI にはキーが無いのでローカル判定になる。 */
+public class OekakiClientGameTest implements FabricClientGameTest {
+	private static void log(String fmt, Object... a) { System.out.println("OEKAKI_TEST " + String.format(fmt, a)); }
+
+	/** 赤い刃・茶色の柄の斜めの剣。 */
+	static Drawing sword() {
+		Drawing d = new Drawing();
+		for (int i = 6; i < 26; i++) { d.set(i, 31 - i, Palette.RED); d.set(i + 1, 31 - i, Palette.RED); }
+		for (int i = 2; i < 7; i++) d.set(i, 31 - i, Palette.BROWN);
+		for (int i = 3; i < 9; i++) d.set(i, 27 - (i - 3) + 3, Palette.BLACK);
+		return d;
+	}
+
+	/** 赤い丸（りんご）。 */
+	static Drawing apple() {
+		Drawing d = new Drawing();
+		for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+			int dx = x - 16, dy = y - 17;
+			if (dx * dx + dy * dy <= 100) d.set(x, y, Palette.RED);
+		}
+		d.set(16, 5, Palette.BROWN); d.set(16, 6, Palette.BROWN); d.set(17, 4, Palette.GREEN);
+		return d;
+	}
+
+	static int countDrawn(ServerPlayer p) {
+		int n = 0;
+		for (int i = 0; i < p.getInventory().getContainerSize(); i++)
+			if (p.getInventory().getItem(i).has(OekakiComponents.SPEC)) n++;
+		return n;
+	}
+
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		try (TestSingleplayerContext sp = context.worldBuilder()
+				.setUseConsistentSettings(false)
+				.adjustSettings(c -> { c.setSeed("20261206"); c.setGameMode(WorldCreationUiState.SelectedGameMode.SURVIVAL); c.setAllowCommands(true); })
+				.create()) {
+			var server = sp.getServer();
+			sp.getConnection().waitForChunksRender();
+			server.runCommand("gamerule send_command_feedback false");
+			server.runCommand("time set 1000");
+			server.runCommand("difficulty peaceful");
+			context.takeScreenshot("00_spawn");
+
+			// 1) 初期の色は白・黒だけ → 赤い染料を持つと解放
+			int before = server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getAttachedOrElse(OekakiAttachments.UNLOCKED_COLORS, 0) | OekakiAttachments.DEFAULT_COLORS);
+			log("colors before=%s", Integer.toBinaryString(before));
+			server.runCommand("execute as @p run give @s minecraft:red_dye");
+			server.runCommand("execute as @p run give @s minecraft:brown_dye");
+			server.runCommand("execute as @p run give @s minecraft:green_dye");
+			context.waitTicks(50);
+			int after = server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getAttachedOrElse(OekakiAttachments.UNLOCKED_COLORS, 0));
+			log("colors after=%s red=%s", Integer.toBinaryString(after), (after & (1 << Palette.RED)) != 0 ? "OK" : "NG");
+			context.takeScreenshot("01_unlock_message");
+
+			// 2) キャンバスを開く（サバイバル表示）
+			server.runOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				ServerPlayNetworking.send(p, new OekakiPayloads.OpenCanvas(after | OekakiAttachments.DEFAULT_COLORS, false));
+			});
+			context.waitTicks(20);
+			context.takeScreenshot("02_canvas_survival");
+			context.runOnClient(mc -> mc.gui.setScreen(null));
+
+			// 3) 用紙なしで送る → 拒否
+			byte[] sw = sword().toBytes();
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(sw, "炎の剣")));
+			context.waitTicks(20);
+			log("no paper -> drawn=%d (expect 0)", server.computeOnServer(s -> countDrawn(s.getPlayerList().getPlayers().get(0))));
+			context.takeScreenshot("03_no_paper");
+
+			// 4) 用紙を持って送る → ローカル判定で剣ができ、用紙が減る
+			server.runCommand("execute as @p run give @s oekaki:magic_paper 2");
+			context.waitTicks(130); // 連投制限 5 秒
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(sw, "炎の剣")));
+			context.waitTicks(10);
+			context.takeScreenshot("04_judging");
+			context.waitTicks(200);
+			String got = server.computeOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				StringBuilder b = new StringBuilder();
+				for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+					ItemStack st = p.getInventory().getItem(i);
+					if (st.has(OekakiComponents.SPEC)) b.append(st.get(OekakiComponents.SPEC).kind()).append(' ').append(st.getHoverName().getString()).append("; ");
+				}
+				return b.toString();
+			});
+			log("after submit: %s", got);
+			context.takeScreenshot("05_done");
+
+			// 5) 使っていない色（青）を混ぜた絵は拒否
+			Drawing bad = sword(); bad.set(0, 0, Palette.BLUE);
+			byte[] bb = bad.toBytes();
+			context.waitTicks(110);
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(bb, "")));
+			context.waitTicks(40);
+			log("locked color -> drawn=%d (expect 1)", server.computeOnServer(s -> countDrawn(s.getPlayerList().getPlayers().get(0))));
+
+			// 6) 7種類を直接作ってホットバーに並べ、見た目を撮る
+			server.runCommand("clear @p");
+			server.runOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				ItemKind[] kinds = ItemKind.values();
+				for (int i = 0; i < kinds.length; i++) {
+					ItemSpec spec = new ItemSpec(kinds[i], "テスト" + i, "テスト用", 5, 1.6, 200, 20,
+						List.of(new dev.pixelforge.core.Effect(dev.pixelforge.core.EffectType.values()[i * 2 % dev.pixelforge.core.EffectType.values().length], 2)));
+					Drawing dr = kinds[i] == ItemKind.FOOD ? apple() : sword();
+					p.getInventory().setItem(i, DrawnItemFactory.create(spec, dr, "テスト"));
+				}
+				p.getInventory().setSelectedSlot(0);
+			});
+			context.waitTicks(20);
+			context.takeScreenshot("06_hotbar_firstperson");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+			context.waitTicks(10);
+			context.takeScreenshot("07_thirdperson");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+			server.runCommand("execute as @p at @s run summon minecraft:item ~2 ~1 ~ {Item:{id:\"minecraft:stone\",count:1}}");
+			server.runOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				p.drop(p.getInventory().getItem(5).copy(), false);
+			});
+			context.waitTicks(30);
+			context.takeScreenshot("08_dropped");
+
+			// 7) クリエイティブのキャンバス（全色）
+			server.runCommand("gamemode creative @p");
+			server.runOnServer(s -> ServerPlayNetworking.send(s.getPlayerList().getPlayers().get(0), new OekakiPayloads.OpenCanvas(0xFFFF, true)));
+			context.waitTicks(20);
+			context.takeScreenshot("09_canvas_creative");
+			context.runOnClient(mc -> mc.gui.setScreen(null));
+			log("done");
+		}
+	}
+}

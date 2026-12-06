@@ -1,0 +1,183 @@
+package dev.pixelforge.item;
+
+import dev.pixelforge.common.Oekaki;
+import dev.pixelforge.common.OekakiComponents;
+import dev.pixelforge.core.Drawing;
+import dev.pixelforge.core.Effect;
+import dev.pixelforge.core.EffectType;
+import dev.pixelforge.core.ItemKind;
+import dev.pixelforge.core.ItemSpec;
+import dev.pixelforge.core.Palette;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.entity.EquipmentSlotGroup;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.BlocksAttacks;
+import net.minecraft.world.item.component.Consumables;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.Tool;
+import net.minecraft.world.item.component.UseCooldown;
+import net.minecraft.world.item.component.Weapon;
+import net.minecraft.world.level.block.Block;
+
+/** ItemSpec と絵から「描いたアイテム」の完成品を作る（契約: create(ItemSpec, Drawing, String) -> ItemStack）。 */
+public final class DrawnItemFactory {
+	private static final int LORE_WRAP = 18;
+
+	private DrawnItemFactory() {}
+
+	public static ItemStack create(ItemSpec spec, Drawing drawing, String author) {
+		int count = switch (spec.kind()) { case THROWABLE -> 8; case FOOD -> 4; default -> 1; };
+		ItemStack stack = new ItemStack(ItemMod.DRAWN_ITEM, count);
+		byte[] pixels = drawing.toBytes();
+		stack.set(OekakiComponents.DRAWING, pixels);
+		stack.set(OekakiComponents.SPEC, spec);
+		stack.set(DataComponents.CUSTOM_NAME, name(spec, drawing));
+		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author)));
+		String group = "cd/" + Integer.toHexString(Arrays.hashCode(pixels) * 31 + spec.hashCode());
+
+		switch (spec.kind()) {
+			case MELEE -> {
+				weaponAttributes(stack, spec);
+				stack.set(DataComponents.WEAPON, new Weapon(1));
+				durability(stack, spec);
+			}
+			case TOOL -> {
+				weaponAttributes(stack, spec);
+				stack.set(DataComponents.WEAPON, new Weapon(2));
+				stack.set(DataComponents.TOOL, tool(spec));
+				durability(stack, spec);
+			}
+			case RANGED -> {
+				durability(stack, spec);
+				stack.set(DataComponents.USE_COOLDOWN, new UseCooldown(Math.max(spec.cooldownTicks(), 10) / 20.0f, Optional.of(Oekaki.id(group))));
+			}
+			case THROWABLE -> {
+				stack.set(DataComponents.MAX_STACK_SIZE, 8);
+				stack.set(DataComponents.USE_COOLDOWN, new UseCooldown(Math.max(spec.cooldownTicks(), 4) / 20.0f, Optional.of(Oekaki.id(group))));
+			}
+			case FOOD -> {
+				int nutrition = 4 + spec.damage() / 2;
+				stack.set(DataComponents.MAX_STACK_SIZE, 4);
+				stack.set(DataComponents.FOOD, new FoodProperties(nutrition, nutrition * 0.6f, true));
+				stack.set(DataComponents.CONSUMABLE, Consumables.DEFAULT_FOOD);
+			}
+			case CHARM -> {
+				durability(stack, spec);
+				stack.set(DataComponents.USE_COOLDOWN, new UseCooldown(Math.max(spec.cooldownTicks(), 100) / 20.0f, Optional.of(Oekaki.id(group))));
+			}
+			case SHIELD -> {
+				durability(stack, spec);
+				stack.set(DataComponents.BLOCKS_ATTACKS, shield());
+			}
+		}
+		return stack;
+	}
+
+	// ---- 部品
+	private static void durability(ItemStack stack, ItemSpec spec) {
+		stack.set(DataComponents.MAX_DAMAGE, spec.durability());
+		stack.set(DataComponents.DAMAGE, 0);
+	}
+
+	/** 攻撃力・攻撃速度。表示は「攻撃力 = damage」「攻撃速度 = attackSpeed」（素手の 1 と 4.0 を引いて足す）。 */
+	private static void weaponAttributes(ItemStack stack, ItemSpec spec) {
+		double damage = Math.max(spec.damage(), 1) - 1.0;
+		double speed = spec.attackSpeed() - 4.0;
+		stack.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.builder()
+			.add(Attributes.ATTACK_DAMAGE, new AttributeModifier(Item.BASE_ATTACK_DAMAGE_ID, damage, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
+			.add(Attributes.ATTACK_SPEED, new AttributeModifier(Item.BASE_ATTACK_SPEED_ID, speed, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
+			.build());
+	}
+
+	/** つるはし+斧+シャベル相当。速さ = 4 + 2 × MINING。耐久が大きいほど硬いブロックの採取（ドロップ）ができる。 */
+	private static Tool tool(ItemSpec spec) {
+		int mining = ItemEffects.power(spec, EffectType.MINING);
+		float speed = 4.0f + 2.0f * mining;
+		List<Tool.Rule> rules = new ArrayList<>();
+		int d = spec.durability();
+		var tooHard = d < 100 ? BlockTags.INCORRECT_FOR_WOODEN_TOOL
+			: d < 250 ? BlockTags.INCORRECT_FOR_STONE_TOOL
+			: d < 600 ? BlockTags.INCORRECT_FOR_IRON_TOOL
+			: BlockTags.INCORRECT_FOR_DIAMOND_TOOL;
+		HolderSet<Block> hard = BuiltInRegistries.BLOCK.getOrThrow(tooHard);
+		rules.add(Tool.Rule.deniesDrops(hard));
+		rules.add(Tool.Rule.minesAndDrops(BuiltInRegistries.BLOCK.getOrThrow(BlockTags.MINEABLE_WITH_PICKAXE), speed));
+		rules.add(Tool.Rule.minesAndDrops(BuiltInRegistries.BLOCK.getOrThrow(BlockTags.MINEABLE_WITH_AXE), speed));
+		rules.add(Tool.Rule.minesAndDrops(BuiltInRegistries.BLOCK.getOrThrow(BlockTags.MINEABLE_WITH_SHOVEL), speed));
+		return new Tool(rules, 1.0f, 1, true);
+	}
+
+	/** バニラの盾と同じ防御（正面 90 度を全部防ぐ・0.25 秒で構え完了・斧で 5 秒無効化・3 以上のダメージで耐久が減る）。 */
+	private static BlocksAttacks shield() {
+		Optional<Holder<SoundEvent>> block = Optional.of(SoundEvents.SHIELD_BLOCK);
+		Optional<Holder<SoundEvent>> broke = Optional.of(SoundEvents.SHIELD_BREAK);
+		return new BlocksAttacks(0.25f, 1.0f,
+			List.of(new BlocksAttacks.DamageReduction(90.0f, Optional.empty(), 0.0f, 1.0f)),
+			new BlocksAttacks.ItemDamageFunction(3.0f, 1.0f, 1.0f),
+			Optional.empty(), block, broke);
+	}
+
+	// ---- 名前と説明
+	private static Component name(ItemSpec spec, Drawing drawing) {
+		return Component.literal(spec.name()).withStyle(Style.EMPTY.withColor(nameColor(drawing)).withItalic(false).withBold(true));
+	}
+
+	/** 絵でいちばん多い色（黒・暗い灰・白は縁取り/背景として除く）。暗ければ明るく寄せる。 */
+	static int nameColor(Drawing drawing) {
+		int[] n = new int[16];
+		for (int y = 0; y < Drawing.SIZE; y++) for (int x = 0; x < Drawing.SIZE; x++) {
+			int c = drawing.get(x, y);
+			if (c >= 0) n[c]++;
+		}
+		int best = -1;
+		for (int c = 0; c < 16; c++) {
+			if (c == Palette.BLACK || c == Palette.GRAY || c == Palette.WHITE) continue;
+			if (n[c] > 0 && (best < 0 || n[c] > n[best])) best = c;
+		}
+		if (best < 0) return 0xFFFFFF;
+		int rgb = Palette.RGB[best];
+		int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+		if (0.299 * r + 0.587 * g + 0.114 * b < 110) { r += (255 - r) * 2 / 5; g += (255 - g) * 2 / 5; b += (255 - b) * 2 / 5; }
+		return r << 16 | g << 8 | b;
+	}
+
+	private static List<Component> lore(ItemSpec spec, String author) {
+		List<Component> out = new ArrayList<>();
+		out.add(line(Component.translatable("oekaki.item.kind." + spec.kind().name().toLowerCase()), 0x8FA3B8));
+		String d = spec.description();
+		for (int i = 0; i < d.length(); ) {
+			int end = d.offsetByCodePoints(i, Math.min(LORE_WRAP, d.codePointCount(i, d.length())));
+			out.add(line(Component.literal(d.substring(i, end)), 0xBBBBBB));
+			i = end;
+		}
+		for (Effect e : spec.effects()) {
+			EffectInfo.Info info = EffectInfo.of(e.type());
+			MutableComponent l = Component.literal(info.symbol() + " ").append(Component.translatable(info.langKey())).append(" " + EffectInfo.roman(e.power()));
+			out.add(line(l, info.color()));
+		}
+		if (author != null && !author.isBlank()) out.add(line(Component.translatable("oekaki.item.lore.author", author.strip()), 0x777777));
+		return out;
+	}
+
+	private static Component line(MutableComponent c, int color) {
+		return c.withStyle(Style.EMPTY.withColor(color).withItalic(false));
+	}
+}

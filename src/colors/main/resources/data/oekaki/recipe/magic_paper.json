@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "minecraft:paper",
+    "minecraft:lapis_lazuli",
+    "minecraft:glow_ink_sac"
+  ],
+  "result": {
+    "id": "oekaki:magic_paper"
+  }
+}

@@ -1,0 +1,40 @@
+package dev.pixelforge.canvas.client;
+
+import dev.pixelforge.common.Oekaki;
+import dev.pixelforge.common.OekakiPayloads;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+
+/** canvas のクライアント側入口: OpenCanvas で画面を開き、JudgeStatus を HUD に出す。 */
+public class CanvasClient implements ClientModInitializer {
+	@Override
+	public void onInitializeClient() {
+		ClientPlayNetworking.registerGlobalReceiver(OekakiPayloads.OpenCanvas.TYPE, (payload, context) ->
+			context.client().execute(() -> onOpen(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(OekakiPayloads.JudgeStatus.TYPE, (payload, context) ->
+			context.client().execute(() -> onStatus(payload)));
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			StatusHud.clear();
+			CanvasDraft.resetAll();
+		});
+		HudElementRegistry.attachElementAfter(VanillaHudElements.MISC_OVERLAYS, Oekaki.id("judge_status"), new StatusHud());
+	}
+
+	private static void onOpen(OekakiPayloads.OpenCanvas p) {
+		Minecraft mc = Minecraft.getInstance();
+		Screen s = mc.gui.screen();
+		if (s instanceof CanvasScreen cs) cs.update(p.allowedMask(), p.creative());   // 開いている画面は作り直さない
+		else mc.gui.setScreen(new CanvasScreen(p.allowedMask(), p.creative()));
+	}
+
+	private static void onStatus(OekakiPayloads.JudgeStatus p) {
+		StatusHud.set(p.state(), p.text());
+		if (p.state() == OekakiPayloads.JudgeStatus.FAILED) CanvasDraft.restorePending();   // 失敗したら描きかけに戻す
+		else if (p.state() == OekakiPayloads.JudgeStatus.DONE) CanvasDraft.dropPending();
+	}
+}

@@ -1,0 +1,9 @@
+{
+	"schemaVersion": 1,
+	"id": "oekaki-gametest",
+	"version": "1.0.0",
+	"name": "Oekaki client game test",
+	"environment": "client",
+	"entrypoints": { "fabric-client-gametest": ["dev.pixelforge.gametest.OekakiClientGameTest"] },
+	"depends": { "oekaki": "*" }
+}

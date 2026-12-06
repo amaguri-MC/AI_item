@@ -1,0 +1,54 @@
+package dev.pixelforge.judge;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.pixelforge.common.OekakiPayloads.SubmitDrawing;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+
+/** 鑑定担当の入口。SubmitDrawing の受信と /oekaki コマンド。 */
+public final class JudgeMod implements ModInitializer {
+	@Override
+	public void onInitialize() {
+		JudgeConfig cfg = new JudgeConfig(FabricLoader.getInstance().getConfigDir().resolve("oekaki.json"));
+		cfg.load();
+		JudgeService.init(cfg);
+
+		ServerPlayNetworking.registerGlobalReceiver(SubmitDrawing.TYPE,
+			(payload, context) -> JudgeService.onSubmit(context.player(), payload));
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> JudgeService.onDisconnect(handler.getPlayer()));
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> JudgeService.onStopped());
+
+		CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> dispatcher.register(
+			Commands.literal("oekaki")
+				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+				.then(Commands.literal("key").then(Commands.argument("key", StringArgumentType.string()).executes(ctx -> {
+					cfg.setApiKey(StringArgumentType.getString(ctx, "key"));
+					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.saved"));
+					return 1;
+				})))
+				.then(Commands.literal("model").then(Commands.argument("name", StringArgumentType.string()).executes(ctx -> {
+					cfg.setModel(StringArgumentType.getString(ctx, "name"));
+					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.saved"));
+					return 1;
+				})))
+				.then(Commands.literal("status").executes(ctx -> {
+					reply(ctx.getSource(), Component.translatable(
+						cfg.hasKey() ? "oekaki.judge.command.status.key" : "oekaki.judge.command.status.nokey", cfg.model()));
+					return 1;
+				}))
+				.then(Commands.literal("reload").executes(ctx -> {
+					cfg.load();
+					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.reloaded"));
+					return 1;
+				}))));
+	}
+
+	private static void reply(CommandSourceStack src, Component c) { src.sendSuccess(() -> c, false); }
+}
