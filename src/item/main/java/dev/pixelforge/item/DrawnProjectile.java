@@ -2,6 +2,8 @@ package dev.pixelforge.item;
 
 import dev.pixelforge.core.ItemKind;
 import dev.pixelforge.core.ItemSpec;
+import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.throwableitemprojectile.Snowball;
@@ -19,6 +21,7 @@ import net.minecraft.world.phys.Vec3;
 public class DrawnProjectile extends Snowball {
 	private static final int MAX_LIFE_TICKS = 100;
 	private ItemSpec spec;
+	private ProjectileArt.Look look;
 
 	public DrawnProjectile(Level level, LivingEntity owner, ItemStack visual) {
 		super(level, owner, visual);
@@ -29,10 +32,41 @@ public class DrawnProjectile extends Snowball {
 		return this;
 	}
 
+	public DrawnProjectile withLook(ProjectileArt.Look l) {
+		this.look = l;
+		return this;
+	}
+
 	@Override
 	public void tick() {
 		super.tick();
-		if (!this.level().isClientSide() && this.tickCount > MAX_LIFE_TICKS) this.discard();
+		if (this.level() instanceof ServerLevel sl) {
+			if (this.tickCount > MAX_LIFE_TICKS) this.discard();
+			else if (this.look != null) trail(sl);
+		}
+	}
+
+	/** 飛んでいる間の軌跡（1tick に 2〜3 個）。 */
+	private void trail(ServerLevel sl) {
+		double x = this.getX(), y = this.getY(), z = this.getZ();
+		switch (this.look.style()) {
+			case FIRE -> { sl.sendParticles(ParticleTypes.FLAME, x, y, z, 2, 0.05, 0.05, 0.05, 0.01); sl.sendParticles(ParticleTypes.SMOKE, x, y, z, 1, 0.04, 0.04, 0.04, 0.0); }
+			case FREEZE -> sl.sendParticles(ParticleTypes.SNOWFLAKE, x, y, z, 3, 0.06, 0.06, 0.06, 0.01);
+			case LIGHTNING -> sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, x, y, z, 2, 0.08, 0.08, 0.08, 0.0);
+			case EXPLOSION -> sl.sendParticles(ParticleTypes.SMOKE, x, y, z, 3, 0.05, 0.05, 0.05, 0.0);
+			default -> sl.sendParticles(new DustParticleOptions(this.look.rgb(), 1.0f), x, y, z, 2, 0.05, 0.05, 0.05, 0.0);
+		}
+	}
+
+	/** 当たったときの小さな弾け。 */
+	private void burst(ServerLevel sl, Vec3 at) {
+		switch (this.look.style()) {
+			case FIRE -> sl.sendParticles(ParticleTypes.FLAME, at.x, at.y, at.z, 8, 0.15, 0.15, 0.15, 0.06);
+			case FREEZE -> sl.sendParticles(ParticleTypes.SNOWFLAKE, at.x, at.y, at.z, 10, 0.2, 0.2, 0.2, 0.05);
+			case LIGHTNING -> sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, at.x, at.y, at.z, 10, 0.2, 0.2, 0.2, 0.3);
+			case EXPLOSION -> sl.sendParticles(ParticleTypes.SMOKE, at.x, at.y, at.z, 8, 0.2, 0.2, 0.2, 0.04);
+			default -> sl.sendParticles(new DustParticleOptions(this.look.rgb(), 1.2f), at.x, at.y, at.z, 10, 0.2, 0.2, 0.2, 0.05);
+		}
 	}
 
 	/** 雪玉本来の「当たった相手に 0 ダメージ」は使わない（無敵時間を消費するため）。処理は onHit にまとめる。 */
@@ -56,6 +90,7 @@ public class DrawnProjectile extends Snowball {
 				else ItemEffects.onRangedHit(sl, owner, target, this.spec, dealt);
 			}
 			ItemEffects.explode(sl, owner, this.spec, at);
+			if (this.look != null) burst(sl, at);
 		}
 		super.onHit(hit); // 雪玉の後始末（消える）
 	}

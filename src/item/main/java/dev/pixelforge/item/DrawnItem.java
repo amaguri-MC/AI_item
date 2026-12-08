@@ -1,5 +1,7 @@
 package dev.pixelforge.item;
 
+import dev.pixelforge.common.OekakiComponents;
+import dev.pixelforge.core.Drawing;
 import dev.pixelforge.core.ItemKind;
 import dev.pixelforge.core.ItemSpec;
 import net.minecraft.server.level.ServerLevel;
@@ -12,7 +14,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 /**
@@ -54,14 +55,31 @@ public class DrawnItem extends Item {
 
 	private void shoot(ServerLevel sl, Player player, InteractionHand hand, ItemStack stack, ItemSpec spec) {
 		boolean ranged = spec.kind() == ItemKind.RANGED;
-		// 投げ物は描いた絵のまま飛ぶ。弾は雪玉の見た目（絵つきの武器がそのまま飛ぶと変なので）
-		ItemStack visual = ranged ? new ItemStack(Items.SNOWBALL) : stack.copyWithCount(1);
+		byte[] src = stack.get(OekakiComponents.DRAWING);
+		ProjectileArt.Look look = ProjectileArt.look(spec, DrawnItemFactory.nameColor(Drawing.of(src)));
+		// 投げ物は描いた絵のまま飛ぶ。弾は属性ごとの弾の絵（描いたアイテムに DRAWING_RGB を持たせて render の既存経路で描く）
+		ItemStack visual;
+		if (ranged) {
+			int[] sprite = ProjectileArt.sprite(look);
+			visual = new ItemStack(ItemMod.DRAWN_ITEM, 1);
+			visual.set(OekakiComponents.DRAWING_RGB, sprite.clone());
+			visual.set(OekakiComponents.DRAWING, Drawing.fromArgb(sprite).toBytes());
+		} else {
+			visual = stack.copyWithCount(1);
+		}
 		float speed = ranged ? 2.5f : 1.5f;
 		float inaccuracy = ranged ? 0.5f : 1.0f;
 		Projectile.spawnProjectileFromRotation((ServerLevel level, LivingEntity owner, ItemStack s) ->
-			new DrawnProjectile(level, owner, s).withSpec(spec), sl, visual, player, 0.0f, speed, inaccuracy);
-		sl.playSound(null, player.getX(), player.getY(), player.getZ(),
-			ranged ? SoundEvents.ARROW_SHOOT : SoundEvents.SNOWBALL_THROW, SoundSource.PLAYERS, 0.8f, ranged ? 1.3f : 0.8f);
+			new DrawnProjectile(level, owner, s).withSpec(spec).withLook(look), sl, visual, player, 0.0f, speed, inaccuracy);
+		double px = player.getX(), py = player.getY(), pz = player.getZ();
+		if (!ranged) {
+			sl.playSound(null, px, py, pz, SoundEvents.SNOWBALL_THROW, SoundSource.PLAYERS, 0.8f, 0.8f);
+		} else switch (look.style()) {
+			case FIRE -> sl.playSound(null, px, py, pz, SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 0.6f, 1.2f);
+			case FREEZE -> sl.playSound(null, px, py, pz, SoundEvents.POWDER_SNOW_HIT, SoundSource.PLAYERS, 1.0f, 1.4f);
+			case LIGHTNING -> sl.playSound(null, px, py, pz, SoundEvents.TRIDENT_THUNDER, SoundSource.PLAYERS, 0.25f, 1.6f);
+			default -> sl.playSound(null, px, py, pz, SoundEvents.ARROW_SHOOT, SoundSource.PLAYERS, 0.8f, 1.3f);
+		}
 		int cd = ranged ? Math.max(spec.cooldownTicks(), 10) : Math.max(spec.cooldownTicks(), 4);
 		player.getCooldowns().addCooldown(stack, cd);
 		if (ranged) stack.hurtAndBreak(1, player, hand);

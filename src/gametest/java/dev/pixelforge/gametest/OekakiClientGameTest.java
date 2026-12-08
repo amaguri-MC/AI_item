@@ -198,6 +198,22 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(30);
 			context.takeScreenshot("08_dropped");
 
+			// 6a) 遠距離武器（炎・雷）を撃って、弾の見た目と軌跡を撮る
+			for (dev.pixelforge.core.EffectType et : new dev.pixelforge.core.EffectType[] {dev.pixelforge.core.EffectType.FIRE, dev.pixelforge.core.EffectType.LIGHTNING}) {
+				server.runOnServer(s -> {
+					ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+					ItemSpec spec = new ItemSpec(ItemKind.RANGED, "テスト弓", "テスト用", 5, 1.6, 200, 10,
+						List.of(new dev.pixelforge.core.Effect(et, 2)), 60);
+					p.getInventory().setItem(p.getInventory().getSelectedSlot(), DrawnItemFactory.create(spec, sword(), "テスト"));
+				});
+				server.runCommand("execute as @p at @s run tp @s ~ ~ ~ 0 -5");
+				context.waitTicks(15);
+				context.runOnClient(mc -> mc.gameMode.useItem(mc.player, net.minecraft.world.InteractionHand.MAIN_HAND));
+				context.waitTicks(4);
+				context.takeScreenshot("06a_shot_" + et.name().toLowerCase());
+				context.waitTicks(30);
+			}
+
 			// 6b) サバイバルで色無制限の絵を送る → 拒否
 			int[] grad = new int[1024];
 			for (int y = 4; y < 28; y++) for (int x = 4; x < 28; x++) grad[y * 32 + x] = 0xFF000000 | ((x * 8) << 16) | ((y * 8) << 8) | 0x80;
