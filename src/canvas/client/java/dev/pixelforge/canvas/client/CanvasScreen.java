@@ -71,6 +71,7 @@ final class CanvasScreen extends Screen {
 	private boolean rotating;
 	private int vx, vy, V, ctlY;
 	private final int[] ctlX = new int[5], ctlW = new int[5];   // 0=3D 1=展開図 2=正面に戻す 3=マネキン 4=パーツを離す/くっつける
+	private int heldHs = 48;               // 手のプレビューの一辺
 	private int aw, ah;                    // 防具の展開図を置く領域の大きさ
 
 	CanvasScreen(int allowedMask, boolean creative) {
@@ -169,6 +170,7 @@ final class CanvasScreen extends Screen {
 		if (draft.armorMode) availH -= 13;          // 部位の切替の行ぶん
 		sw = small ? 12 : 16;
 		rowH = small ? 12 : 15;
+		rowH = Math.max(10, Math.min(rowH, (height - 122) / 9));   // 左列（道具・編集・等倍プレビュー）がフッターを越えないよう詰める
 		// 左列: 文字幅から計算。狭ければショートカット表記を省く
 		int maxLabel = 0, maxKey = 0;
 		for (String k : TOOL_KEYS) maxLabel = Math.max(maxLabel, f.width(t("oekaki.canvas.tool." + k)));
@@ -240,6 +242,21 @@ final class CanvasScreen extends Screen {
 		hintY = contentY + contentH + 6;
 		btnH = small ? 16 : 20;
 		btnY = hintY + 11 + 16;
+		if (heldPanel()) {   // 「持ち方」パネルが完成ボタンに重ならないよう、収まる大きさまでプレビューを縮める
+			int base = Math.min(rw, height < 300 ? 48 : 64);
+			int noteH = creative ? 0 : 13;
+			int limit = height - 16;
+			heldHs = base;
+			int end;
+			for (;;) {
+				int lastY = 0;
+				for (HBtn hb : heldButtons(0)) lastY = Math.max(lastY, hb.y());
+				end = palY + 11 + heldHs + 4 + lastY + 12;
+				if (end + 2 + btnH + noteH <= limit || heldHs <= 24) break;
+				heldHs -= 4;
+			}
+			btnY = Math.max(btnY, end + 2);
+		}
 		places = draft.armorMode && !draft.view3d ? armorLayout() : List.of();
 		if (draft.armorMode) {
 			V = Math.min(aw, ah);
@@ -849,7 +866,7 @@ final class CanvasScreen extends Screen {
 		hexBox.visible = false;
 		hexBox.active = false;
 		section(g, f, t("oekaki.canvas.held.title"), rx, palY);
-		int hs = height < 300 ? 48 : 64;
+		int hs = heldHs;
 		int px = rx, py = palY + 11;
 		int bg = draft.bg == 0 ? 0 : BG_COL[draft.bg];
 		g.fill(px - 1, py - 1, px + hs + 1, py + hs + 1, RULE);
@@ -878,10 +895,7 @@ final class CanvasScreen extends Screen {
 			case 7 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy() + 1);
 			case 8 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy() - 1);
 			case 9 -> draft.pose = HeldPose.DEFAULT;
-			default -> {   // いま手に持っているアイテムに反映
-				sendPose(true);
-				say(t("oekaki.canvas.held.applied"));
-			}
+			default -> sendPose(true);   // いま手に持っているアイテムに反映（結果はサーバーの JudgeStatus で表示される）
 		}
 	}
 
@@ -978,7 +992,7 @@ final class CanvasScreen extends Screen {
 			return true;
 		}
 		if (b == 0 && heldPanel()) {
-			int hs = height < 300 ? 48 : 64;
+			int hs = heldHs;
 			for (HBtn hb : heldButtons(palY + 11 + hs + 4))
 				if (hb.action() >= 0 && mx >= hb.x() - 1 && mx < hb.x() + hb.w() + 1 && my >= hb.y() - 1 && my < hb.y() + 10) { heldAction(hb.action()); return true; }
 		}

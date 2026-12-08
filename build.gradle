@@ -3,7 +3,7 @@ plugins {
 }
 
 // 担当ごとのフォルダを1つの jar に束ねる
-def modules = ['item', 'canvas', 'judge', 'colors', 'render']
+def modules = ['item', 'canvas', 'judge', 'colors', 'render', 'archive']
 sourceSets {
 	main {
 		java.srcDirs = ['src/core/java'] + modules.collect { "src/${it}/main/java" }

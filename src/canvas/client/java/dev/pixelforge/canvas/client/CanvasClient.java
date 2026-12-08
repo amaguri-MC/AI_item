@@ -50,6 +50,19 @@ public class CanvasClient implements ClientModInitializer {
 		Minecraft.getInstance().gui.setScreen(new CanvasScreen(mask, creative));
 	}
 
+	/**
+	 * gametest 用（クライアントスレッドから呼ぶ）: アイテムモードで開く。itemArgb32 は 32x32 ARGB（null 可）、
+	 * heldPanel=true で「持ち方」パネルを開いた状態、bg は背景色の番号（0=市松 1=白 2=黒 3=灰 4=緑 5=青）。
+	 */
+	public static void openItemForTest(boolean creative, int[] itemArgb32, boolean heldPanel, int bg) {
+		CanvasDraft d = CanvasDraft.CURRENT;
+		d.armorMode = false;
+		d.heldOpen = heldPanel;
+		d.bg = Math.max(0, Math.min(5, bg));
+		if (itemArgb32 != null) System.arraycopy(itemArgb32, 0, d.item.px, 0, Math.min(d.item.px.length, itemArgb32.length));
+		Minecraft.getInstance().gui.setScreen(new CanvasScreen(creative ? 0xFFFF : 0x8001, creative));
+	}
+
 	private static void onOpen(OekakiPayloads.OpenCanvas p) {
 		Minecraft mc = Minecraft.getInstance();
 		Screen s = mc.gui.screen();

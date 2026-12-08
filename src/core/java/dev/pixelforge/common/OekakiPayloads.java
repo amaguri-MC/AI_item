@@ -56,6 +56,43 @@ public final class OekakiPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/** 一覧の1件。stack は描いたアイテムそのもの（GUI ではそのまま renderItem で絵が出る）。cost = サバイバルで取り出す時のダイヤ数（クリエ相当なら 0）。 */
+	/** rank = サーバーが決めたランクの文字（"S" 等。クライアントで計算し直さない）。 */
+	public record ArchiveEntry(int id, long createdAt, net.minecraft.world.item.ItemStack stack, int cost, String rank) {
+		public static final StreamCodec<RegistryFriendlyByteBuf, ArchiveEntry> CODEC = StreamCodec.of(
+			(buf, e) -> { buf.writeVarInt(e.id); buf.writeLong(e.createdAt); net.minecraft.world.item.ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, e.stack); buf.writeVarInt(e.cost); buf.writeUtf(e.rank, 4); },
+			buf -> new ArchiveEntry(buf.readVarInt(), buf.readLong(), net.minecraft.world.item.ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readVarInt(), buf.readUtf(4)));
+	}
+
+	/** S2C（archive 担当）: 一覧の1ページ。owner = 誰の一覧か（UUID と表示名）、page/pages は 0 始まり、canDelete = 見ている人が消せるか（本人か OP）。 */
+	/** total = その持ち主の総件数。 */
+	public record ArchivePage(java.util.UUID owner, String ownerName, int page, int pages, java.util.List<ArchiveEntry> entries, boolean canDelete, int diamonds, int total) implements CustomPacketPayload {
+		public static final Type<ArchivePage> TYPE = new Type<>(Oekaki.id("archive_page"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, ArchivePage> CODEC = StreamCodec.of(
+			(buf, p) -> {
+				buf.writeUUID(p.owner); buf.writeUtf(p.ownerName, 64); buf.writeVarInt(p.page); buf.writeVarInt(p.pages);
+				buf.writeVarInt(p.entries.size()); for (ArchiveEntry e : p.entries) ArchiveEntry.CODEC.encode(buf, e);
+				buf.writeBoolean(p.canDelete); buf.writeVarInt(p.diamonds); buf.writeVarInt(p.total);
+			},
+			buf -> {
+				java.util.UUID o = buf.readUUID(); String n = buf.readUtf(64); int pg = buf.readVarInt(), pgs = buf.readVarInt();
+				int c = Math.min(buf.readVarInt(), 64); java.util.List<ArchiveEntry> l = new java.util.ArrayList<>(c);
+				for (int i = 0; i < c; i++) l.add(ArchiveEntry.CODEC.decode(buf));
+				return new ArchivePage(o, n, pg, pgs, l, buf.readBoolean(), buf.readVarInt(), buf.readVarInt());
+			});
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
+	/** C2S（archive 担当）: 一覧の操作。action: 0=ページを開く(page) 1=取り出す(id) 2=消す(id)。 */
+	public record ArchiveAction(java.util.UUID owner, int action, int page, int id) implements CustomPacketPayload {
+		public static final int OPEN = 0, TAKE = 1, DELETE = 2;
+		public static final Type<ArchiveAction> TYPE = new Type<>(Oekaki.id("archive_action"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, ArchiveAction> CODEC = StreamCodec.of(
+			(buf, p) -> { buf.writeUUID(p.owner); buf.writeVarInt(p.action); buf.writeVarInt(p.page); buf.writeVarInt(p.id); },
+			buf -> new ArchiveAction(buf.readUUID(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt()));
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	/** S2C（judge 担当が送る / canvas 担当が受けて画面右上などに出す）: 鑑定の状況。state: 0=鑑定中 1=完成 2=失敗。text は日本語。 */
 	public record JudgeStatus(int state, String text) implements CustomPacketPayload {
 		public static final int JUDGING = 0, DONE = 1, FAILED = 2;
@@ -73,6 +110,8 @@ public final class OekakiPayloads {
 		PayloadTypeRegistry.serverboundPlay().register(SubmitDrawingRgb.TYPE, SubmitDrawingRgb.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SubmitArmor.TYPE, SubmitArmor.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SetHeldPose.TYPE, SetHeldPose.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(ArchivePage.TYPE, ArchivePage.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ArchiveAction.TYPE, ArchiveAction.CODEC);
 	}
 
 	private OekakiPayloads() {}

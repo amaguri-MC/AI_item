@@ -125,6 +125,29 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			Integer n1 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
 			log("locked color -> drawn=%d (expect 1)", n1);
 
+			// 5b) 保管庫: 一覧を開いて撮る → サバイバルでダイヤ無しは取り出せない → ダイヤを持つと取り出せる
+			server.runCommand("execute as @p run oekaki item list");
+			context.waitTicks(20);
+			context.takeScreenshot("05b_archive_list");
+			context.runOnClient(mc -> mc.gui.setScreen(null));
+			java.util.UUID me = server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getUUID());
+			Integer a0 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.ArchiveAction(me, OekakiPayloads.ArchiveAction.TAKE, 0, 1)));
+			context.waitTicks(10);
+			Integer a1 = server.computeOnServer(s -> Integer.valueOf(countDrawn(s.getPlayerList().getPlayers().get(0))));
+			log("archive take without diamonds -> %s", a1.equals(a0) ? "refused OK" : "NG given");
+			server.runCommand("execute as @p run give @s minecraft:diamond 16");
+			context.waitTicks(10);
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.ArchiveAction(me, OekakiPayloads.ArchiveAction.TAKE, 0, 1)));
+			context.waitTicks(10);
+			String a2 = server.computeOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				int dia = 0;
+				for (int i = 0; i < 36; i++) { ItemStack st = p.getInventory().getItem(i); if (st.is(net.minecraft.world.item.Items.DIAMOND)) dia += st.getCount(); }
+				return "drawn=" + countDrawn(p) + " diamondsLeft=" + dia;
+			});
+			log("archive take with diamonds -> before drawn=%d, after %s", a0, a2);
+
 			// 6) 7種類を直接作ってホットバーに並べ、見た目を撮る
 			server.runCommand("clear @p");
 			server.runCommand("execute as @p at @s run fill ~-4 ~-1 ~-4 ~4 ~-1 ~4 minecraft:smooth_stone");
@@ -250,6 +273,15 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(10);
 			context.takeScreenshot("12_armor_back");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+
+			// 9b) 白いアイテムを黒背景で、持ち方パネルを開いて撮る
+			int[] white = new int[32 * 32];
+			for (int i = 6; i < 26; i++) { white[(31 - i) * 32 + i] = 0xFFF0F0F0; white[(31 - i) * 32 + i + 1] = 0xFFC8C8D0; }
+			for (int i = 2; i < 7; i++) white[(31 - i) * 32 + i] = 0xFF8B5A2B;
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openItemForTest(true, white, true, 2));
+			context.waitTicks(20);
+			context.takeScreenshot("12b_canvas_held_panel_black_bg");
+			context.runOnClient(mc -> mc.gui.setScreen(null));
 
 			// 10) 防具の3D画面（胴に市松、正面と斜め、マネキンあり）と展開図
 			int[] tex3 = new int[dev.pixelforge.core.ArmorSkin.W * dev.pixelforge.core.ArmorSkin.H];

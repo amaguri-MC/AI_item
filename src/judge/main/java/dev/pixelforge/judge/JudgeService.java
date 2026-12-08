@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -83,12 +84,14 @@ final class JudgeService {
 		}
 		int tick = p.level().getServer().getTickCount();
 		Integer last = LAST_POSE_TICK.get(id);
-		if (last != null && tick - last < POSE_COOLDOWN_TICKS && tick >= last) return;
+		if (last != null && tick - last < POSE_COOLDOWN_TICKS && tick >= last) { fail(p, "続けて変えられないよ。少し待ってね"); return; }
 		LAST_POSE_TICK.put(id, tick);
 		ItemStack s = p.getMainHandItem();
-		if (s.isEmpty() || s.get(OekakiComponents.DRAWING) == null || s.get(OekakiComponents.ARMOR_SKIN) != null) return;
+		if (s.isEmpty() || s.get(OekakiComponents.DRAWING) == null) { fail(p, "描いたアイテムを手に持ってね"); return; }
+		if (s.get(OekakiComponents.ARMOR_SKIN) != null) { fail(p, "防具の持ち方は変えられないよ"); return; }
 		if (pose.isDefault()) s.remove(OekakiComponents.HELD_POSE); else s.set(OekakiComponents.HELD_POSE, pose);
 		p.getInventory().setChanged();
+		send(p, JudgeStatus.DONE, "持ち方を反映した");
 	}
 
 	static void onSubmit(ServerPlayer p, SubmitDrawing payload) {
@@ -223,13 +226,20 @@ final class JudgeService {
 			HeldPose pose = NEXT_POSE.get(id);
 			if (pose != null && !pose.isDefault()) stack.set(OekakiComponents.HELD_POSE, pose);
 		}
+		ItemStack archived = stack.copy(); // 渡すと中身が変わるので先にコピーを取る
 		p.getInventory().placeItemBackInInventory(stack); // 満杯なら足元に落ちる
+		try {
+			dev.pixelforge.archive.ItemArchive.record(p, archived);
+		} catch (RuntimeException | LinkageError e) {
+			LOG.warn("ItemArchive.record failed: {}", e.toString()); // 保存に失敗しても鑑定は成功のまま
+		}
 		String rank = spec.rank().name();
 		LOG.info("judged: quality={} rank={} fallback={}", spec.quality(), rank, res.fallback());
 		String done = rank + "ランク『" + spec.name() + "』ができた！";
 		send(p, JudgeStatus.DONE, done);
 		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.done", rank, spec.name()));
 		if (res.fallback()) p.sendSystemMessage(Component.translatable("oekaki.judge.chat.fallback"));
+		if (DEBUG.contains(id) && !Commands.LEVEL_GAMEMASTERS.check(p.permissions())) DEBUG.remove(id); // OP でなくなったら外す
 		if (DEBUG.contains(id)) { // debug ON の OP 本人にだけ内訳を見せる
 			ClaudeClient.JudgeResult r = res;
 			String detail = r.fallback() ? "ローカル判定"

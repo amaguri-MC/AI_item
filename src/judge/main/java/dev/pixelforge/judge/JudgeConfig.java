@@ -65,7 +65,7 @@ public final class JudgeConfig {
 		try {
 			if (file.getParent() != null) Files.createDirectories(file.getParent());
 			String json = "{\n  \"apiKey\": " + JsonLite.quote(apiKey) + ",\n  \"model\": " + JsonLite.quote(model)
-				+ ",\n  \"timeoutSec\": " + timeoutSec
+				+ ",\n  \"budget\": " + budget + ",\n  \"timeoutSec\": " + timeoutSec
 				+ ",\n  \"weights\": {\"form\": " + weights.form() + ", \"coloring\": " + weights.coloring() + ", \"detail\": " + weights.detail() + "}"
 				+ ",\n  \"rankThresholds\": [" + thresholds[0] + ", " + thresholds[1] + ", " + thresholds[2] + ", " + thresholds[3] + "]\n}\n";
 			Files.writeString(file, json, StandardCharsets.UTF_8);
