@@ -307,7 +307,12 @@ public final class JudgeService {
 	// ---------- 鑑定し直し ----------
 
 	/** /oekaki rejudge: メインハンドの仮鑑定アイテムを AI で鑑定し直し、同じスロットと保管庫の作品を置き換える。 */
-	static void rejudgeHeld(ServerPlayer p) {
+	static void rejudgeHeld(ServerPlayer p) { heldOp(p, false); }
+
+	/** /oekaki convert: メインハンドの描いたアイテムを、ペット⇔アイテムに変換する（1回だけ・無料）。 */
+	static void convertHeld(ServerPlayer p) { heldOp(p, true); }
+
+	private static void heldOp(ServerPlayer p, boolean convert) {
 		Inventory inv = p.getInventory();
 		int slot = inv.getSelectedSlot();
 		ItemStack src = inv.getItem(slot);
@@ -320,10 +325,12 @@ public final class JudgeService {
 		}
 		final int aid = archiveId;
 		MinecraftServer server = p.level().getServer();
-		rejudge(p, src, made -> {
+		Consumer<ItemStack> apply = made -> {
 			ItemStack now = inv.getItem(slot);
 			byte[] d = now.isEmpty() ? null : now.get(OekakiComponents.DRAWING);
-			if (d == null || before == null || !java.util.Arrays.equals(d, before) || Boolean.FALSE.equals(now.get(OekakiComponents.PROVISIONAL))) {
+			boolean changed = d == null || before == null || !java.util.Arrays.equals(d, before)
+				|| (convert ? Boolean.TRUE.equals(now.get(OekakiComponents.CONVERTED)) : Boolean.FALSE.equals(now.get(OekakiComponents.PROVISIONAL)));
+			if (changed) {
 				p.sendSystemMessage(Component.translatable("oekaki.judge.chat.rejudge.moved"));
 				return;
 			}
@@ -335,7 +342,8 @@ public final class JudgeService {
 					LOG.warn("ItemArchive.replace failed: {}", e.toString());
 				}
 			}
-		});
+		};
+		if (convert) convert(p, src, apply); else rejudge(p, src, apply);
 	}
 
 	/**
@@ -373,6 +381,45 @@ public final class JudgeService {
 			judge = () -> client.judgeAsync(px, "");
 			maker = (res, author) -> DrawnItemFactory.create(res.spec(), Drawing.of(px), author);
 		}
+		startRework(p, source, snap, judge, maker, onSuccess, false);
+	}
+
+	/**
+	 * 公開 API: 描いたアイテムを、ペットでなければペットに、ペットならアイテム（通常の絵）に、その絵で鑑定し直して作り直す。
+	 * 無料・1回だけ（CONVERTED=true の物と防具は断る）。AI が使えなければローカル判定の仮鑑定で作る。成功したら onSuccess にサーバースレッドで渡す。
+	 */
+	public static void convert(ServerPlayer p, ItemStack source, Consumer<ItemStack> onSuccess) {
+		if (source == null || source.isEmpty() || source.get(OekakiComponents.DRAWING) == null) {
+			fail(p, "変換できるアイテムを手に持ってね");
+			return;
+		}
+		if (source.get(OekakiComponents.ARMOR_SKIN) != null) {
+			fail(p, "防具は変換できないよ");
+			return;
+		}
+		if (Boolean.TRUE.equals(source.get(OekakiComponents.CONVERTED))) {
+			fail(p, "もう変換したので、もとには戻せないよ");
+			return;
+		}
+		if (!checkBusy(p)) return;
+		ItemStack snap = source.copy();
+		int[] rgb = snap.get(OekakiComponents.DRAWING_RGB);
+		if (rgb == null) rgb = Drawing.of(snap.get(OekakiComponents.DRAWING)).toArgb();
+		final int[] argb = rgb;
+		Judge judge;
+		Maker maker;
+		if (snap.get(OekakiComponents.PET_FLY) != null) { // ペット → アイテム
+			judge = () -> client.judgeAsyncRgb(argb, "");
+			maker = (res, author) -> DrawnItemFactory.createRgb(res.spec(), argb, author);
+		} else { // アイテム → ペット
+			judge = () -> client.judgePetAsync(argb, "");
+			maker = (res, author) -> DrawnItemFactory.createPet(res.spec(), argb, res.fly(), author);
+		}
+		startRework(p, source, snap, judge, maker, onSuccess, true);
+	}
+
+	private static void startRework(ServerPlayer p, ItemStack source, ItemStack snap, Judge judge, Maker maker,
+									Consumer<ItemStack> onSuccess, boolean convert) {
 		MinecraftServer server = p.level().getServer();
 		UUID id = p.getUUID();
 		Job job = new Job();
@@ -382,20 +429,20 @@ public final class JudgeService {
 		String author = p.getName().getString();
 		judge.run().whenComplete((res, err) -> server.execute(() -> {
 			try {
-				finishRejudge(server, id, job, source, snap, maker, author, res, err, onSuccess);
+				finishRejudge(server, id, job, source, snap, maker, author, res, err, onSuccess, convert);
 			} catch (RuntimeException e) {
-				LOG.warn("rejudge finish failed: {}", e.toString());
+				LOG.warn("rework finish failed: {}", e.toString());
 			}
 		}));
 	}
 
 	private static void finishRejudge(MinecraftServer server, UUID id, Job job, ItemStack source, ItemStack snap, Maker maker,
-									  String author, ClaudeClient.JudgeResult res, Throwable err, Consumer<ItemStack> onSuccess) {
+									  String author, ClaudeClient.JudgeResult res, Throwable err, Consumer<ItemStack> onSuccess, boolean convert) {
 		if (BUSY.get(id) != job) return;
 		BUSY.remove(id);
 		ServerPlayer p = server.getPlayerList().getPlayer(id);
 		if (p == null || p.hasDisconnected() || p.isRemoved()) return;
-		if (res == null || err != null || res.fallback()) { // また AI が使えなかった: 何も変えない
+		if (res == null || err != null || (res.fallback() && !convert)) { // また AI が使えなかった: 何も変えない（変換は仮鑑定で作る）
 			ClaudeClient.Kind k = res == null ? null : res.failKind();
 			fail(p, "AIにつながらなかったので、仮鑑定のままだよ");
 			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.rejudge.stillfailed", Component.translatable(failKey(k))));
@@ -410,12 +457,18 @@ public final class JudgeService {
 			fail(p, "アイテムを作れなかったよ。もう一度どうぞ");
 			return;
 		}
-		made.set(OekakiComponents.PROVISIONAL, false); // AI の結果は引き直せない
-		ItemStack cur = source.isEmpty() ? snap : source; // 鑑定中に持ち方や個数が変わっていたら今の物を優先する
-		made.setCount(Math.max(1, Math.min(cur.getCount(), made.getMaxStackSize())));
-		HeldPose hp = cur.get(OekakiComponents.HELD_POSE);
-		if (hp != null && !hp.isDefault() && made.get(OekakiComponents.ARMOR_SKIN) == null && made.get(OekakiComponents.PET_FLY) == null) {
-			made.set(OekakiComponents.HELD_POSE, hp);
+		if (convert) {
+			made.set(OekakiComponents.CONVERTED, true); // もう変換できない。持ち方は引き継がない・個数は新しい種類の既定
+			if (res.fallback()) DrawnItemFactory.markProvisional(made); else made.set(OekakiComponents.PROVISIONAL, false);
+		} else {
+			made.set(OekakiComponents.PROVISIONAL, false); // AI の結果は引き直せない
+			ItemStack cur = source.isEmpty() ? snap : source; // 鑑定中に持ち方や個数が変わっていたら今の物を優先する
+			made.setCount(Math.max(1, Math.min(cur.getCount(), made.getMaxStackSize())));
+			if (Boolean.TRUE.equals(cur.get(OekakiComponents.CONVERTED))) made.set(OekakiComponents.CONVERTED, true); // 変換済みの印は残す
+			HeldPose hp = cur.get(OekakiComponents.HELD_POSE);
+			if (hp != null && !hp.isDefault() && made.get(OekakiComponents.ARMOR_SKIN) == null && made.get(OekakiComponents.PET_FLY) == null) {
+				made.set(OekakiComponents.HELD_POSE, hp);
+			}
 		}
 		ItemSpec spec = res.spec();
 		String rank = spec.rank().name();
@@ -424,6 +477,13 @@ public final class JudgeService {
 			onSuccess.accept(made);
 		} catch (RuntimeException e) {
 			LOG.warn("rejudge onSuccess failed: {}", e.toString());
+			return;
+		}
+		if (convert) {
+			String to = made.get(OekakiComponents.PET_FLY) != null ? "ペット" : "アイテム";
+			send(p, JudgeStatus.DONE, to + "になった！ " + rank + "ランク『" + spec.name() + "』");
+			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.convert.done", to, rank, spec.name()));
+			if (res.fallback()) notifyProvisional(p, res.failKind());
 			return;
 		}
 		send(p, JudgeStatus.DONE, rank + "ランク『" + spec.name() + "』に鑑定し直した！");

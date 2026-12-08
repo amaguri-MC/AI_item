@@ -86,7 +86,7 @@ public final class OekakiPayloads {
 
 	/** C2S（archive 担当）: 一覧の操作。action: 0=ページを開く(page) 1=取り出す(id) 2=消す(id) 3=AI で鑑定し直す(id)。 */
 	public record ArchiveAction(java.util.UUID owner, int action, int page, int id) implements CustomPacketPayload {
-		public static final int OPEN = 0, TAKE = 1, DELETE = 2, REJUDGE = 3; // REJUDGE: 持ち主本人だけ、仮鑑定の作品を AI で鑑定し直す
+		public static final int OPEN = 0, TAKE = 1, DELETE = 2, REJUDGE = 3, CONVERT = 4; // REJUDGE: 持ち主本人だけ、仮鑑定の作品を AI で鑑定し直す
 		public static final Type<ArchiveAction> TYPE = new Type<>(Oekaki.id("archive_action"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, ArchiveAction> CODEC = StreamCodec.of(
 			(buf, p) -> { buf.writeUUID(p.owner); buf.writeVarInt(p.action); buf.writeVarInt(p.page); buf.writeVarInt(p.id); },

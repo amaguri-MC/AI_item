@@ -135,6 +135,23 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			});
 			log("after rejudge without key: %s", prov2);
 			context.takeScreenshot("05a_rejudge_failed_chat");
+			// 4c) アイテム → ペットに変換（1回だけ）。2回目は断られる
+			context.waitTicks(110);
+			server.runCommand("execute as @p run oekaki convert");
+			context.waitTicks(150);
+			String conv1 = server.computeOnServer(s -> {
+				ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem();
+				return "kind=" + (st.has(OekakiComponents.SPEC) ? st.get(OekakiComponents.SPEC).kind() : null) + " petFly=" + st.get(OekakiComponents.PET_FLY) + " converted=" + st.get(OekakiComponents.CONVERTED) + " name=" + st.getHoverName().getString();
+			});
+			log("after convert: %s", conv1);
+			context.waitTicks(110);
+			server.runCommand("execute as @p run oekaki convert");
+			context.waitTicks(60);
+			String conv2 = server.computeOnServer(s -> {
+				ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem();
+				return "kind=" + (st.has(OekakiComponents.SPEC) ? st.get(OekakiComponents.SPEC).kind() : null);
+			});
+			log("second convert (expect still PET): %s", conv2);
 
 			// 5) 使っていない色（青）を混ぜた絵は拒否
 			Drawing bad = sword(); bad.set(0, 0, Palette.BLUE);

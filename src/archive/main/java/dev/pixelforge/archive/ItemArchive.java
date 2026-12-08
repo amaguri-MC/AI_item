@@ -227,6 +227,19 @@ public final class ItemArchive {
 		return r == null || !isProvisional(r.stack) ? null : r.stack.copy();
 	}
 
+	/** 変換できるか: 未変換で、防具ではない。 */
+	public static boolean convertible(ItemStack s) {
+		var spec = s.get(OekakiComponents.SPEC);
+		return spec != null && spec.kind() != dev.pixelforge.core.ItemKind.ARMOR && !Boolean.TRUE.equals(s.get(OekakiComponents.CONVERTED));
+	}
+
+	/** 変換用: 持ち主本人の、変換できる作品のコピー。無ければ null。 */
+	public static synchronized ItemStack convertibleCopy(UUID owner, int id) {
+		Book b = BOOKS.get(owner);
+		Rec r = b == null ? null : find(b, id);
+		return r == null || !convertible(r.stack) ? null : r.stack.copy();
+	}
+
 	/** 作品を置き換える（鑑定し直しの成功時）。id は変えない。成功したら true。 */
 	public static synchronized boolean replace(MinecraftServer server, UUID owner, int id, ItemStack stack) {
 		try {

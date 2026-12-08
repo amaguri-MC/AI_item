@@ -33,6 +33,7 @@ final class ArchiveScreen extends Screen {
 
 	private ArchivePage page;
 	private int pendingDelete = -1;       // 確認待ちの作品の id
+	private int menuId = -1, menuX, menuY, menuW;   // 右クリックメニュー（開いている作品の id）
 	private String msg = "";
 	private long msgUntil;
 
@@ -48,6 +49,7 @@ final class ArchiveScreen extends Screen {
 	void update(ArchivePage p) {
 		if (!p.owner().equals(page.owner()) || p.page() != page.page()) pendingDelete = -1;
 		this.page = p;
+		if (menuEntry() == null) menuId = -1;
 		boolean still = false;
 		for (ArchiveEntry e : p.entries()) if (e.id() == pendingDelete) still = true;
 		if (!still) pendingDelete = -1;
@@ -124,7 +126,9 @@ final class ArchiveScreen extends Screen {
 		boolean showMsg = System.currentTimeMillis() < msgUntil;
 		g.text(f, showMsg ? msg : t("oekaki.archive.help"), 10, footY, showMsg ? PINK_DARK : MUTED, false);
 
-		if (hover >= 0) drawTooltip(g, f, es.get(hover), mx, my);
+		ArchiveEntry me = menuEntry();
+		if (me != null) drawMenu(g, f, me, mx, my);
+		else if (hover >= 0) drawTooltip(g, f, es.get(hover), mx, my);
 	}
 
 	private static boolean hit(int mx, int my, int x, int y, int w, int h) { return mx >= x && mx < x + w && my >= y - 1 && my < y + h; }
@@ -136,6 +140,31 @@ final class ArchiveScreen extends Screen {
 
 	private boolean canRejudge(ArchiveEntry e) {
 		return isOwner() && !Boolean.FALSE.equals(e.stack().get(OekakiComponents.PROVISIONAL));
+	}
+
+	private boolean canConvert(ArchiveEntry e) {
+		var spec = e.stack().get(OekakiComponents.SPEC);
+		return isOwner() && spec != null && spec.kind() != dev.pixelforge.core.ItemKind.ARMOR
+			&& !Boolean.TRUE.equals(e.stack().get(OekakiComponents.CONVERTED));
+	}
+
+	private String convertLabel(ArchiveEntry e) {
+		var spec = e.stack().get(OekakiComponents.SPEC);
+		return t(spec != null && spec.kind() == dev.pixelforge.core.ItemKind.PET ? "oekaki.archive.to_item" : "oekaki.archive.to_pet");
+	}
+
+	private ArchiveEntry menuEntry() {
+		if (menuId < 0) return null;
+		for (ArchiveEntry e : page.entries()) if (e.id() == menuId) return e;
+		return null;
+	}
+
+	/** メニューの行（0=鑑定し直す 1=変換）。無い行は null。 */
+	private List<String> menuRows(ArchiveEntry e) {
+		List<String> rows = new ArrayList<>();
+		rows.add(canRejudge(e) ? t("oekaki.archive.menu.rejudge") : null);
+		rows.add(canConvert(e) ? convertLabel(e) : null);
+		return rows;
 	}
 
 	private boolean affordable(ArchiveEntry e) { return e.cost() <= page.diamonds(); }
@@ -194,6 +223,26 @@ final class ArchiveScreen extends Screen {
 		return mx >= x + cell - w && mx < x + cell && my >= y && my < y + 11;
 	}
 
+	private void drawMenu(GuiGraphicsExtractor g, Font f, ArchiveEntry e, int mx, int my) {
+		List<String> rows = menuRows(e);
+		int n = 0, w = 0;
+		for (String r : rows) if (r != null) { n++; w = Math.max(w, f.width(r)); }
+		if (n == 0) { menuId = -1; return; }
+		menuW = w + 12;
+		int h = n * 12 + 4;
+		int x = Math.min(menuX, width - menuW - 2), y = Math.min(menuY, height - h - 2);
+		g.fill(x, y, x + menuW, y + h, BG);
+		g.outline(x, y, menuW, h, INK);
+		int ry = y + 2;
+		for (String r : rows) {
+			if (r == null) continue;
+			boolean hov = mx >= x && mx < x + menuW && my >= ry && my < ry + 12;
+			if (hov) g.fill(x + 1, ry, x + menuW - 1, ry + 12, HOVER);
+			g.text(f, r, x + 6, ry + 2, hov ? PINK_DARK : INK, false);
+			ry += 12;
+		}
+	}
+
 	private void drawTooltip(GuiGraphicsExtractor g, Font f, ArchiveEntry e, int mx, int my) {
 		List<Component> lines = new ArrayList<>();
 		int idx = page.entries().indexOf(e);
@@ -206,7 +255,7 @@ final class ArchiveScreen extends Screen {
 		lines.addAll(Screen.getTooltipFromItem(Minecraft.getInstance(), e.stack()));
 		String date = DateTimeFormatter.ofPattern(t("oekaki.archive.date")).format(Instant.ofEpochMilli(e.createdAt()).atZone(ZoneId.systemDefault()));
 		lines.add(Component.literal(t("oekaki.archive.created", date)).withColor(0xAAAAAA));
-		if (canRejudge(e)) lines.add(Component.translatable("oekaki.archive.rejudge").withColor(0xFF9ACB));
+		if (canRejudge(e) || canConvert(e)) lines.add(Component.translatable("oekaki.archive.menu.hint").withColor(0xFF9ACB));
 		if (e.cost() <= 0) lines.add(Component.translatable("oekaki.archive.free").withColor(0x55FF55));
 		else {
 			boolean ok = affordable(e);
@@ -222,12 +271,34 @@ final class ArchiveScreen extends Screen {
 	public boolean mouseClicked(MouseButtonEvent e, boolean dbl) {
 		layout();
 		int mx = (int) e.x(), my = (int) e.y();
-		if (e.button() == 1) {   // 右クリック: 仮鑑定の作品を AI で鑑定し直す（持ち主本人だけ）
+		ArchiveEntry me = menuEntry();
+		if (me != null) {   // メニューが開いている: 行を押したら実行、外なら閉じる
+			List<String> rows = menuRows(me);
+			int n = 0;
+			for (String r : rows) if (r != null) n++;
+			int x = Math.min(menuX, width - menuW - 2), y = Math.min(menuY, height - (n * 12 + 4) - 2);
+			int ry = y + 2;
+			for (int k = 0; k < rows.size(); k++) {
+				if (rows.get(k) == null) continue;
+				if (mx >= x && mx < x + menuW && my >= ry && my < ry + 12) {
+					click();
+					menuId = -1;
+					if (k == 0) { send(ArchiveAction.REJUDGE, me.id()); say(t("oekaki.archive.rejudging")); }
+					else { send(ArchiveAction.CONVERT, me.id()); say(t("oekaki.archive.converting")); }
+					return true;
+				}
+				ry += 12;
+			}
+			menuId = -1;
+			if (e.button() != 1) return true;
+		}
+		if (e.button() == 1) {   // 右クリック: 小さなメニュー（持ち主本人だけ。出せる項目が無ければ出さない）
 			List<ArchiveEntry> rs = page.entries();
 			for (int i = 0; i < rs.size() && i < COLS * ROWS; i++) {
 				int x = gx + (i % COLS) * cell, y = gy + (i / COLS) * cell;
 				if (mx < x || mx >= x + cell || my < y || my >= y + cell) continue;
-				if (canRejudge(rs.get(i))) { click(); send(ArchiveAction.REJUDGE, rs.get(i).id()); say(t("oekaki.archive.rejudging")); return true; }
+				ArchiveEntry en = rs.get(i);
+				if (canRejudge(en) || canConvert(en)) { click(); menuId = en.id(); menuX = mx; menuY = my; }
 				break;
 			}
 			return true;
@@ -274,6 +345,7 @@ final class ArchiveScreen extends Screen {
 		if (np < 0 || np >= page.pages()) return;
 		click();
 		pendingDelete = -1;
+		menuId = -1;
 		send(ArchiveAction.OPEN, 0, np);
 	}
 

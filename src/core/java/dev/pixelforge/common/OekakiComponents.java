@@ -54,6 +54,11 @@ public final class OekakiComponents {
 		Oekaki.id("provisional"), DataComponentType.<Boolean>builder()
 			.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL).build());
 
+	/** アイテム⇔ペットの変換を一度使ったら true（もう変換できない）。 */
+	public static final DataComponentType<Boolean> CONVERTED = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("converted"), DataComponentType.<Boolean>builder()
+			.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL).build());
+
 	/** ペットの動き方（true = 浮く＝頭の横、false = 歩く＝足元）。kind=PET のアイテムに付く。 */
 	public static final DataComponentType<Boolean> PET_FLY = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
 		Oekaki.id("pet_fly"), DataComponentType.<Boolean>builder()

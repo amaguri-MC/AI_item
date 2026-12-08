@@ -90,6 +90,20 @@ public final class ArchiveMod implements ModInitializer {
 						});
 					}
 				}
+				case ArchiveAction.CONVERT -> {
+					ItemStack src = p.getUUID().equals(owner) ? ItemArchive.convertibleCopy(owner, a.id()) : null;   // 本人・未変換・防具以外だけ
+					if (src == null) {
+						p.sendSystemMessage(Component.literal("変換できるのは自分の未変換の作品だけ（防具は不可）"), true);
+						sendPage(p, owner, a.page());
+					} else {
+						int id = a.id(), pg = a.page();
+						dev.pixelforge.judge.JudgeService.convert(p, src, result -> {
+							try {
+								if (ItemArchive.replace(p.level().getServer(), owner, id, result)) sendPage(p, owner, pg);
+							} catch (Throwable ignored) { }
+						});
+					}
+				}
 				default -> { }
 			}
 		} catch (Throwable t) {
