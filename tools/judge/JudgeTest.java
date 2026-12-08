@@ -80,6 +80,24 @@ public class JudgeTest {
 		check(Arrays.equals(Rank.thresholds(), new int[] {15, 35, 60, 82}) && mig.contains("15, 35, 60, 82") && mig.contains("\"k\"") && mig.contains("\"m1\"")
 			&& mig.contains("\"budget\":50") && mig.contains("\"timeoutSec\":200") && mig.contains("\"extraKey\":1") && mig.contains("\"form\":2"), "config: old default thresholds migrated, other values kept");
 
+		// --- 盾割り ---
+		check(ShieldBreak.parse("前置き {\"kind\":\"MELEE\",\"shieldBreak\":true}") && !ShieldBreak.parse("{\"shieldBreak\":false}")
+			&& !ShieldBreak.parse("{\"kind\":\"MELEE\"}") && !ShieldBreak.parse("garbage") && !ShieldBreak.parse("{\"shieldBreak\":\"true\"}"), "shieldBreak parse");
+		check(ClaudeClient.systemPrompt().contains("shieldBreak") && ClaudeClient.systemPrompt().contains("重く振り下ろす") && ClaudeClient.systemPrompt().contains("つるはし"), "prompt: shieldBreak");
+		Drawing hammer = new Drawing(), pick = new Drawing(), thin = new Drawing();
+		for (int y = 6; y < 13; y++) for (int x = 10; x < 20; x++) hammer.set(x, y, Palette.GRAY);
+		for (int y = 13; y < 28; y++) { hammer.set(14, y, Palette.BROWN); hammer.set(15, y, Palette.BROWN); }
+		for (int x = 6; x < 24; x++) { int y = 8 + (int) Math.round((x - 15) * (x - 15) / 40.0); pick.set(x, y, Palette.GRAY); pick.set(x, y + 1, Palette.GRAY); }
+		for (int y = 9; y < 28; y++) { pick.set(14, y, Palette.BROWN); pick.set(15, y, Palette.BROWN); }
+		for (int y = 4; y < 28; y++) { thin.set(15, y, Palette.GRAY); thin.set(16, y, Palette.GRAY); }
+		check(ShieldBreak.isHeavy(ItemKind.TOOL, "ふつうの道具", hammer), "shield: TOOL with chunky head -> true");
+		check(!ShieldBreak.isHeavy(ItemKind.TOOL, "つるはし", pick), "shield: pickaxe arc -> false");
+		check(!ShieldBreak.isHeavy(ItemKind.MELEE, "鉄の剣", thin), "shield: sword -> false");
+		check(ShieldBreak.isHeavy(ItemKind.MELEE, "炎の大剣", thin) && ShieldBreak.isHeavy(ItemKind.MELEE, "岩のハンマー", thin)
+			&& ShieldBreak.isHeavy(ItemKind.TOOL, "氷の斧", thin) && ShieldBreak.isHeavy(ItemKind.MELEE, "こん棒", thin), "shield: name words");
+		check(!ShieldBreak.isHeavy(ItemKind.CHARM, "斧のお守り", hammer) && !ShieldBreak.isHeavy(ItemKind.FOOD, "ハンマー", hammer), "shield: non MELEE/TOOL -> false");
+		check(!new ClaudeClient.JudgeResult(new ItemSpec(ItemKind.CHARM, "おまもり", "x", 0, 1, 1, 100, List.of(), 30), false).withShield(true).shieldBreak(), "withShield ignores non MELEE/TOOL");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");
@@ -119,7 +137,7 @@ public class JudgeTest {
 			String resp = switch (md) {
 				case "ok" -> "{\"content\":[{\"type\":\"text\",\"text\":\"```json\\n{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える剣\\\",\\\"quality\\\":30,\\\"damage\\\":12,\\\"attackSpeed\\\":1.6,\\\"durability\\\":250,\\\"cooldownTicks\\\":0,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"POISON\\\",\\\"power\\\":3}]}\\n```\"}]}";
 				case "armorkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"ARMOR\\\",\\\"name\\\":\\\"鉄の鎧\\\",\\\"description\\\":\\\"硬い\\\",\\\"quality\\\":50,\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
-				case "scores" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える\\\",\\\"quality\\\":95,\\\"scores\\\":{\\\"form\\\":62,\\\"coloring\\\":48,\\\"detail\\\":40},\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
+				case "scores" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える\\\",\\\"shieldBreak\\\":true,\\\"quality\\\":95,\\\"scores\\\":{\\\"form\\\":62,\\\"coloring\\\":48,\\\"detail\\\":40},\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
 				case "petbuff" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"BUFF\\\",\\\"scores\\\":{\\\"form\\\":50,\\\"coloring\\\":50,\\\"detail\\\":50},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
 				case "petbuffS" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"BUFF\\\",\\\"scores\\\":{\\\"form\\\":95,\\\"coloring\\\":95,\\\"detail\\\":95},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
 				case "petatk" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"ATTACK\\\",\\\"scores\\\":{\\\"form\\\":50,\\\"coloring\\\":50,\\\"detail\\\":50},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
@@ -176,10 +194,13 @@ public class JudgeTest {
 		mode.set("scores");
 		var s1 = cl.judgeAsync(px, "").get();
 		check(!s1.fallback() && s1.spec().quality() == 50 && s1.scores().form() == 62, "scores: normal path quality 50 (ignores quality 95)");
+		check(s1.shieldBreak(), "AI: shieldBreak true read from reply (MELEE)");
 		var s2 = cl.judgeAsyncRgb(argb, "").get();
 		check(s2.spec().quality() == 50, "scores: rgb path");
 		var s3 = cl.judgeArmorAsync(skin, "").get();
 		check(s3.spec().quality() == 50 && s3.spec().kind() == ItemKind.ARMOR, "scores: armor path");
+		var s3b = cl.judgeArmorAsync(skin, "").get();
+		check(!s3b.shieldBreak(), "AI: armor never shieldBreak");
 		mode.set("ok");
 		var s4 = cl.judgeAsync(px, "").get();
 		check(s4.scores() == null && s4.spec().quality() == 30, "no scores -> uses quality");

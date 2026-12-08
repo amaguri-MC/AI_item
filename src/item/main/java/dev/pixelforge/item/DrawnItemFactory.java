@@ -26,6 +26,7 @@ import net.minecraft.world.item.equipment.EquipmentAssets;
 import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.BlockTags;
@@ -91,6 +92,29 @@ public final class DrawnItemFactory {
 		}
 		stack.set(DataComponents.ATTRIBUTE_MODIFIERS, attrs.build());
 		return stack;
+	}
+
+	/** スキル「盾割り」（MELEE/TOOL のみ）。斧と同じ 5 秒の盾無効化。itemDamagePerAttack は今の値を保つ。説明行は効果の下（作者行の前）に 1 つだけ。 */
+	public static void setShieldBreak(ItemStack stack, boolean on) {
+		ItemSpec spec = stack.get(OekakiComponents.SPEC);
+		if (spec == null || (spec.kind() != ItemKind.MELEE && spec.kind() != ItemKind.TOOL)) return;
+		Weapon cur = stack.get(DataComponents.WEAPON);
+		int perAttack = cur != null ? cur.itemDamagePerAttack() : (spec.kind() == ItemKind.TOOL ? 2 : 1);
+		stack.set(OekakiComponents.SHIELD_BREAK, on);
+		stack.set(DataComponents.WEAPON, on ? new Weapon(perAttack, Weapon.AXE_DISABLES_BLOCKING_FOR_SECONDS) : new Weapon(perAttack));
+		ItemLore lore = stack.get(DataComponents.LORE);
+		List<Component> lines = new ArrayList<>();
+		if (lore != null) for (Component c : lore.lines()) {
+			if (!(c.getContents() instanceof TranslatableContents t && t.getKey().equals("oekaki.item.lore.shield_break"))) lines.add(c);
+		}
+		if (on) {
+			int at = lines.size();
+			for (int i = 0; i < lines.size(); i++) {
+				if (lines.get(i).getContents() instanceof TranslatableContents t && t.getKey().equals("oekaki.item.lore.author")) { at = i; break; }
+			}
+			lines.add(at, line(Component.translatable("oekaki.item.lore.shield_break"), 0xC9B38A));
+		}
+		stack.set(DataComponents.LORE, new ItemLore(lines));
 	}
 
 	/** 仮鑑定（ローカル判定）の印。PROVISIONAL を付け、説明行の最後に灰色で一言足す（二重には足さない）。 */

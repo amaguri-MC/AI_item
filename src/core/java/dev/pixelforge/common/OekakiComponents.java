@@ -54,6 +54,11 @@ public final class OekakiComponents {
 		Oekaki.id("provisional"), DataComponentType.<Boolean>builder()
 			.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL).build());
 
+	/** スキル「盾割り」（斧・ハンマー系の重い武器）。true なら当てた相手の盾をバニラの斧と同じく 5 秒使えなくする。 */
+	public static final DataComponentType<Boolean> SHIELD_BREAK = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("shield_break"), DataComponentType.<Boolean>builder()
+			.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL).build());
+
 	/** アイテム⇔ペットの変換を一度使ったら true（もう変換できない）。 */
 	public static final DataComponentType<Boolean> CONVERTED = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
 		Oekaki.id("converted"), DataComponentType.<Boolean>builder()

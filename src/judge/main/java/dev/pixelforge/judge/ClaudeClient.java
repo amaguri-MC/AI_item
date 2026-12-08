@@ -61,12 +61,17 @@ public final class ClaudeClient {
 	public void setRetryDelaysMs(long... d) { retryDelaysMs = d.clone(); }
 
 	/** 鑑定結果。fallback=true ならローカル判定（failKind がその理由）。 */
-	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly, Kind failKind) {
-		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null, false, null); }
-		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) { this(spec, fallback, scores, false, null); }
-		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly) { this(spec, fallback, scores, fly, null); }
+	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly, Kind failKind, boolean shieldBreak) {
+		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null, false, null, false); }
+		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) { this(spec, fallback, scores, false, null, false); }
+		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly) { this(spec, fallback, scores, fly, null, false); }
 		/** ローカル判定になった理由を付ける。 */
-		public JudgeResult withFail(Kind k) { return new JudgeResult(spec, fallback, scores, fly, k); }
+		public JudgeResult withFail(Kind k) { return new JudgeResult(spec, fallback, scores, fly, k, shieldBreak); }
+		/** 盾割り（MELEE/TOOL だけ有効）。 */
+		public JudgeResult withShield(boolean on) {
+			boolean ok = on && (spec.kind() == ItemKind.MELEE || spec.kind() == ItemKind.TOOL);
+			return new JudgeResult(spec, fallback, scores, fly, failKind, ok);
+		}
 	}
 
 	private final JudgeConfig config;
@@ -104,7 +109,7 @@ public final class ClaudeClient {
 
 	private CompletableFuture<JudgeResult> run(Drawing drawing, byte[] png, String hint) {
 		long seed = Arrays.hashCode(drawing.toBytes());
-		return run(() -> new JudgeResult(Balance.clamp(LocalJudge.judge(drawing, seed)), true), png, hint, MODE_ITEM, null,
+		return run(() -> ShieldBreak.local(new JudgeResult(Balance.clamp(LocalJudge.judge(drawing, seed)), true), drawing), png, hint, MODE_ITEM, null,
 			spec -> spec.kind() == ItemKind.ARMOR || spec.kind() == ItemKind.PET ? withKind(spec, ItemKind.CHARM, spec.damage()) : spec, null); // 通常の絵に ARMOR/PET は無い
 	}
 
@@ -145,7 +150,8 @@ public final class ClaudeClient {
 					try {
 						String text = extractText(resBody);
 						JudgeResult r = build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights());
-						return post == null ? r : post.apply(r, text);
+						if (post != null) r = post.apply(r, text);
+						return r.withShield(ShieldBreak.parse(text)); // 盾割りは返答 JSON から別に読む（MELEE/TOOL 以外は常に false）
 					} catch (RuntimeException e) {
 						throw new Failure(Kind.FORMAT, "bad response");
 					}
@@ -259,7 +265,7 @@ public final class ClaudeClient {
 			- 返答は JSON オブジェクトだけ。前置き・説明・コードブロック(```)は書かない。
 
 			JSON の形:
-			{"kind":"MELEE","name":"炎の剣","description":"...","scores":{"form":60,"coloring":50,"detail":40},"damage":7,"attackSpeed":1.6,"durability":250,"cooldownTicks":0,"effects":[{"type":"FIRE","power":2}]}
+			{"kind":"MELEE","name":"炎の剣","description":"...","shieldBreak":false,"scores":{"form":60,"coloring":50,"detail":40},"damage":7,"attackSpeed":1.6,"durability":250,"cooldownTicks":0,"effects":[{"type":"FIRE","power":2}]}
 
 			kind（ちょうど1つ）:
 			- MELEE 近接武器 / TOOL つるはし・斧など採掘道具 / RANGED 右クリックで弾を撃つ（弓・杖・銃など）/ THROWABLE 投げると消費 / FOOD 食べ物 / CHARM 持つだけで効く、または右クリックで発動（指輪・お札・宝石など）/ SHIELD 盾
@@ -275,6 +281,8 @@ public final class ClaudeClient {
 			""" + rt + """
 
 			スペックは絵の上手さに見合う範囲で提案する（ランクの上限を超えた分はサーバーが丸める）。
+			shieldBreak（true / false）: kind が MELEE か TOOL で、斧・ハンマー・槌・メイス・大剣・こん棒・大鎌のように重く振り下ろす武器なら true。軽い剣・ナイフ・槍・つるはし・シャベルや、MELEE と TOOL 以外は false。強さには関係しない（効果や予算に数えない）。
+
 			stats の範囲: damage 0〜12（整数）、attackSpeed 0.5〜2.5、durability 1〜2000（THROWABLE と FOOD は 1）、cooldownTicks 0〜200（CHARM は最低100）。
 
 			effects は最大3個（同じ type は重ねない）。{"type":..., "power":1〜3}。type 一覧:

@@ -235,6 +235,21 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(30);
 			context.takeScreenshot("08_dropped");
 
+			// 6c) 盾割り: ハンマーに付けると WEAPON の盾無効化が入る。剣（付けない）は 0
+			String sb = server.computeOnServer(s -> {
+				ItemSpec hs = new ItemSpec(ItemKind.TOOL, "テストハンマー", "テスト用", 6, 1.0, 300, 0, List.of(), 60);
+				ItemStack hammer = DrawnItemFactory.create(hs, sword(), "テスト");
+				DrawnItemFactory.setShieldBreak(hammer, true);
+				ItemSpec ss = new ItemSpec(ItemKind.MELEE, "テスト剣", "テスト用", 6, 1.6, 300, 0, List.of(), 60);
+				ItemStack swordStack = DrawnItemFactory.create(ss, sword(), "テスト");
+				DrawnItemFactory.setShieldBreak(swordStack, false);
+				var hw = hammer.get(net.minecraft.core.component.DataComponents.WEAPON);
+				var sw = swordStack.get(net.minecraft.core.component.DataComponents.WEAPON);
+				return "hammer=" + (hw == null ? "null" : hw.disableBlockingForSeconds()) + " sword=" + (sw == null ? "null" : sw.disableBlockingForSeconds())
+					+ " flag=" + hammer.get(OekakiComponents.SHIELD_BREAK);
+			});
+			log("shield break: %s", sb);
+
 			// 6a) 遠距離武器（炎・雷）を撃って、弾の見た目と軌跡を撮る（保管庫の画面が開き直っていたら閉じる）
 			context.runOnClient(mc -> mc.gui.setScreen(null));
 			context.waitTicks(5);

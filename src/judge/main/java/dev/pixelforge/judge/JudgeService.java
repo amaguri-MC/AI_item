@@ -249,6 +249,7 @@ public final class JudgeService {
 			fail(p, "アイテムを作れなかったよ。用紙は返したから、もう一度どうぞ");
 			return;
 		}
+		DrawnItemFactory.setShieldBreak(stack, res.shieldBreak()); // MELEE/TOOL 以外は item 側で何もしない
 		if (res.fallback()) DrawnItemFactory.markProvisional(stack); // ローカル判定の物には「仮鑑定」の印（後から AI で鑑定し直せる）
 		else stack.set(OekakiComponents.PROVISIONAL, false); // AI の鑑定結果は引き直せない（印は必ず false）
 		if (!armor) {
@@ -457,6 +458,7 @@ public final class JudgeService {
 			fail(p, "アイテムを作れなかったよ。もう一度どうぞ");
 			return;
 		}
+		DrawnItemFactory.setShieldBreak(made, res.shieldBreak()); // 作り直すと外れるので付け直す（アイテムになる時だけ意味がある）
 		if (convert) {
 			made.set(OekakiComponents.CONVERTED, true); // もう変換できない。持ち方は引き継がない・個数は新しい種類の既定
 			if (res.fallback()) DrawnItemFactory.markProvisional(made); else made.set(OekakiComponents.PROVISIONAL, false);

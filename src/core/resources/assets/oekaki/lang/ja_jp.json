@@ -135,6 +135,7 @@
   "oekaki.item.lore.author": "作: %s",
   "oekaki.item.lore.provisional": "仮鑑定（/oekaki rejudge で AI に鑑定し直せる）",
   "oekaki.item.lore.rank": "鑑定ランク: %s",
+  "oekaki.item.lore.shield_break": "⚒ 盾割り",
   "oekaki.item.pet.attack": "敵をつつく ♥%s",
   "oekaki.item.pet.buff.jump": "跳躍力アップ",
   "oekaki.item.pet.buff.luck": "幸運アップ",
