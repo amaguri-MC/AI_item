@@ -198,7 +198,9 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(30);
 			context.takeScreenshot("08_dropped");
 
-			// 6a) 遠距離武器（炎・雷）を撃って、弾の見た目と軌跡を撮る
+			// 6a) 遠距離武器（炎・雷）を撃って、弾の見た目と軌跡を撮る（保管庫の画面が開き直っていたら閉じる）
+			context.runOnClient(mc -> mc.gui.setScreen(null));
+			context.waitTicks(5);
 			for (dev.pixelforge.core.EffectType et : new dev.pixelforge.core.EffectType[] {dev.pixelforge.core.EffectType.FIRE, dev.pixelforge.core.EffectType.LIGHTNING}) {
 				server.runOnServer(s -> {
 					ServerPlayer p = s.getPlayerList().getPlayers().get(0);
@@ -297,6 +299,21 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.openItemForTest(true, white, true, 2));
 			context.waitTicks(20);
 			context.takeScreenshot("12b_canvas_held_panel_black_bg");
+			// 位置ボタン: 右を4回 → 上を4回、それぞれ撮る（プレビューで押した向きに動くか）
+			for (int k = 0; k < 4; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(6));
+			context.waitTicks(5);
+			context.takeScreenshot("12c_held_right4");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
+			for (int k = 0; k < 4; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(7));
+			context.waitTicks(5);
+			context.takeScreenshot("12d_held_up4");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(1));
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(1));
+			context.waitTicks(5);
+			context.takeScreenshot("12e_held_rotright30");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, false)));
 			context.runOnClient(mc -> mc.gui.setScreen(null));
 
 			// 10) 防具の3D画面（胴に市松、正面と斜め、マネキンあり）と展開図

@@ -63,7 +63,7 @@ public class DrawnItem extends Item {
 			int[] sprite = ProjectileArt.sprite(look);
 			visual = new ItemStack(ItemMod.DRAWN_ITEM, 1);
 			visual.set(OekakiComponents.DRAWING_RGB, sprite.clone());
-			visual.set(OekakiComponents.DRAWING, Drawing.fromArgb(sprite).toBytes());
+			visual.set(OekakiComponents.DRAWING, Drawing.fromArgb(sprite.clone()).toBytes());
 		} else {
 			visual = stack.copyWithCount(1);
 		}

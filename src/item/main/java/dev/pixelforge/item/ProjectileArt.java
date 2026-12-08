@@ -30,13 +30,21 @@ public final class ProjectileArt {
 				default -> {}
 			}
 		}
-		if (!spec.effects().isEmpty()) return new Look(Style.ORB, EffectInfo.of(spec.effects().get(0).type()).color());
-		return new Look(Style.ORB, fallbackRgb);
+		if (!spec.effects().isEmpty()) return norm(new Look(Style.ORB, EffectInfo.of(spec.effects().get(0).type()).color()));
+		return norm(new Look(Style.ORB, fallbackRgb));
+	}
+
+	/** ORB の色は各成分 8 段階に丸める（キャッシュが色の数だけ溜まらないように。最大 512 種）。専用の見た目は色を固定。 */
+	private static Look norm(Look l) {
+		if (l.style() != Style.ORB) return new Look(l.style(), 0);
+		int c = l.rgb();
+		int r = (c >> 16 & 0xE0) | 0x10, g = (c >> 8 & 0xE0) | 0x10, b = (c & 0xE0) | 0x10;
+		return new Look(Style.ORB, r << 16 | g << 8 | b);
 	}
 
 	/** 弾の絵（キャッシュ済み。書き換えないこと）。 */
 	public static int[] sprite(Look look) {
-		return CACHE.computeIfAbsent(look, ProjectileArt::draw);
+		return CACHE.computeIfAbsent(norm(look), ProjectileArt::draw);
 	}
 
 	// ---- 描画
@@ -79,7 +87,8 @@ public final class ProjectileArt {
 
 	/** 同心円の玉。縁は外側の色を暗くした色相（黒一色にしない）。rim が 0 以外ならその色。左上にハイライト。 */
 	private static void orb(int[] px, double cx, double cy, double r, int core, int mid, int outer, int rim) {
-		int rimC = rim != 0 ? rim : darken(outer, 0.62);
+		outer = floor(outer);
+		int rimC = rim != 0 ? rim : floor(darken(outer, 0.62));
 		for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
 			double d = Math.hypot(x + 0.5 - cx - 0.5, y + 0.5 - cy - 0.5) / r;
 			if (d > 1.0) continue;
@@ -126,6 +135,12 @@ public final class ProjectileArt {
 		int g = (int) Math.round((a >> 8 & 255) * (1 - t) + (b >> 8 & 255) * t);
 		int bl = (int) Math.round((a & 255) * (1 - t) + (b & 255) * t);
 		return r << 16 | g << 8 | bl;
+	}
+
+	/** 暗すぎる色（黒基調の絵）は青紫寄りの下限色へ寄せて、縁や外側の帯が黒に潰れないようにする。 */
+	private static int floor(int c) {
+		double lum = 0.299 * (c >> 16 & 255) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255);
+		return lum >= 70 ? c : mix(c, 0x5A4A8C, lum < 35 ? 0.8 : 0.5);
 	}
 
 	/** 暗くしつつ少し青紫寄りにして、黒に潰れない縁にする。 */

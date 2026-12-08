@@ -75,4 +75,7 @@ public class CanvasClient implements ClientModInitializer {
 		if (p.state() == OekakiPayloads.JudgeStatus.FAILED) CanvasDraft.restorePending();   // 失敗したら描きかけに戻す
 		else if (p.state() == OekakiPayloads.JudgeStatus.DONE) CanvasDraft.dropPending();
 	}
+
+	/** gametest 用: 持ち方パネルのボタンを押す（CanvasScreen.heldAction と同じ番号）。 */
+	public static void heldActionForTest(int a) { CanvasScreen.heldActionForTest(a); }
 }

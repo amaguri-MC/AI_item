@@ -29,8 +29,11 @@ import org.joml.Vector3f;
  * 絵か持ち方が変わったら一時スタックを作り直す（描画は毎フレーム）。
  */
 final class HeldDummyView {
-	/** 既定の向き: 斜め前（体の右側をやや奥へ。手のアイテムが手前でよく見える）。 */
-	private static final float DEFAULT_YAW = -30F;
+	/**
+	 * 既定の向き: 斜め前（参考画像どおり、体の正面を画面の左へ 30° 向け、右手のアイテムが画面の左へ伸びて表の面が見える）。
+	 * 体の向き = 180 + yaw。yaw を増やすと体の正面は画面の左へ回る（InventoryScreen と同じ式から計算）。
+	 */
+	static final float DEFAULT_YAW = 30F;
 	private static final float CAMERA_PITCH = 8F;   // 少し上から
 	private static final int DUMMY_ID = -0x0E4A41;  // 負の仮 ID（未設定だと描画で例外になる）
 
@@ -41,6 +44,25 @@ final class HeldDummyView {
 	private HeldPose lastPose;
 	private float yaw = DEFAULT_YAW;
 	private float zoom = 1F;
+
+	/**
+	 * 位置ボタン: 画面上の向き (sx, sy)（右 +x・下 +y）に 1 画素ぶん動かす HeldPose を返す。
+	 * 既定の向き（yaw 30・カメラ 8°）で、三人称の右手の持ち方（ItemInHandLayer の Rx(-90)・Ry(180)・(1/16, 0.125, -0.625)、
+	 * handheld の thirdperson_righthand [0,-90,55]・[0,4,0.5]/16・0.85、DrawingSpecialRenderer の HeldPose の掛け方）と
+	 * GuiGraphicsExtractor#entity の変換（scale(s,s,-s)・rotateZ(π)・rotateX(8°)・体 Ry(180-body)・scale(-1,-1,1)）を掛けて求めた、
+	 * 画面の向き → 絵の dx/dy の向き（長さ 1 に正規化）:
+	 *   左 = (dx +0.50, dy +0.87)  右 = (-0.50, -0.87)  上 = (+0.80, -0.60)  下 = (-0.80, +0.60)
+	 * （絵の右 dx+ は画面でほぼ上、絵の上 dy+ は画面で左下に見えるため、単純に dx/dy を割り当てると逆に見えていた）
+	 */
+	static HeldPose moveOnScreen(HeldPose p, int sx, int sy) {
+		float ddx = 0, ddy = 0;
+		if (sx < 0) { ddx += 0.50F; ddy += 0.87F; }
+		if (sx > 0) { ddx -= 0.50F; ddy -= 0.87F; }
+		if (sy < 0) { ddx += 0.80F; ddy -= 0.60F; }
+		if (sy > 0) { ddx -= 0.80F; ddy += 0.60F; }
+		float nx = Math.round((p.dx() + ddx) * 100F) / 100F, ny = Math.round((p.dy() + ddy) * 100F) / 100F;
+		return new HeldPose(p.rot(), p.flip(), p.scale(), nx, ny);
+	}
 
 	void rotate(double deg) {
 		yaw += (float) deg;

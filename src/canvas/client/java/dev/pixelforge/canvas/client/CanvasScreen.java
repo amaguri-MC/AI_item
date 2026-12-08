@@ -890,6 +890,11 @@ final class CanvasScreen extends Screen {
 		}
 	}
 
+	/** gametest 用: 持ち方パネルのボタンを押したのと同じ処理（0=左回し 1=右回し 2=反転 3/4=大きさ 5..8=左右上下 9=リセット）。 */
+	static void heldActionForTest(int a) {
+		if (net.minecraft.client.Minecraft.getInstance().gui.screen() instanceof CanvasScreen cs) cs.heldAction(a);
+	}
+
 	private void heldAction(int a) {
 		HeldPose p = draft.pose;
 		click();
@@ -899,10 +904,11 @@ final class CanvasScreen extends Screen {
 			case 2 -> draft.pose = new HeldPose(p.rot(), !p.flip(), p.scale(), p.dx(), p.dy());
 			case 3 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() - 0.1f) * 10) / 10f, p.dx(), p.dy());
 			case 4 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() + 0.1f) * 10) / 10f, p.dx(), p.dy());
-			case 5 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx() - 1, p.dy());
-			case 6 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx() + 1, p.dy());
-			case 7 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy() + 1);
-			case 8 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy() - 1);
+			// 位置: ボタンの向き＝既定のプレビュー（斜め前）の画面上の向き。HeldPose の dx/dy（絵の右・上）へ変換する
+			case 5 -> draft.pose = HeldDummyView.moveOnScreen(p, -1, 0);   // 左
+			case 6 -> draft.pose = HeldDummyView.moveOnScreen(p, 1, 0);    // 右
+			case 7 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, -1);   // 上
+			case 8 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, 1);    // 下
 			case 9 -> draft.pose = HeldPose.DEFAULT;
 			default -> sendPose(true);   // いま手に持っているアイテムに反映（結果はサーバーの JudgeStatus で表示される）
 		}

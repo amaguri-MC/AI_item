@@ -32,7 +32,7 @@ final class HeldView {
 
 	boolean mouseDragged(double dx) {
 		if (!dragging) return false;
-		dummy.rotate(dx * 1.5);
+		dummy.rotate(-dx * 1.5);   // 右へドラッグ = 体の正面が右へ回る（yaw を増やすと正面は左へ回るので符号を逆に）
 		return true;
 	}
 
