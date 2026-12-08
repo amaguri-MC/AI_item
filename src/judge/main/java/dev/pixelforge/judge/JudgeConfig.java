@@ -39,7 +39,7 @@ public final class JudgeConfig {
 			model = m.get("model") instanceof String s && !s.isBlank() ? s.strip() : DEFAULT_MODEL;
 			budget = m.get("budget") instanceof Number n ? Math.max(1, Math.min(30, n.intValue())) : DEFAULT_BUDGET;
 			timeoutSec = m.get("timeoutSec") instanceof Number n ? Math.max(3, Math.min(120, n.intValue())) : DEFAULT_TIMEOUT_SEC;
-			if (needsSave) { needsSave = false; save(); }
+			if (needsSave) { needsSave = false; migrateThresholdsInFile(); }
 		} catch (IOException | RuntimeException e) {
 			// 壊れた設定は無視して既定値で動く
 		}
@@ -67,6 +67,18 @@ public final class JudgeConfig {
 	}
 
 	private static double num(Object o) { return o instanceof Number n ? n.doubleValue() : Double.NaN; }
+	/** 旧既定の rankThresholds の行だけを書き換える（他の値・知らないキーは書いたまま残す）。 */
+	private void migrateThresholdsInFile() {
+		try {
+			String txt = Files.readString(file, StandardCharsets.UTF_8);
+			String rep = txt.replaceFirst("\"rankThresholds\"\\s*:\\s*\\[\\s*20\\s*,\\s*45\\s*,\\s*70\\s*,\\s*90\\s*\\]",
+				"\"rankThresholds\": [" + DEFAULT_THRESHOLDS[0] + ", " + DEFAULT_THRESHOLDS[1] + ", " + DEFAULT_THRESHOLDS[2] + ", " + DEFAULT_THRESHOLDS[3] + "]");
+			if (!rep.equals(txt)) Files.writeString(file, rep, StandardCharsets.UTF_8);
+		} catch (IOException | RuntimeException e) {
+			warn("rankThresholds を新しい既定に書き換えられませんでした: " + e.getClass().getSimpleName());
+		}
+	}
+
 	private static void warn(String msg) { System.err.println("[oekaki] config/oekaki.json: " + msg); }
 
 	public synchronized void save() {

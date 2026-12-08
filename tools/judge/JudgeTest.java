@@ -74,9 +74,11 @@ public class JudgeTest {
 		c2.load();
 		check(Arrays.equals(c2.thresholds(), new int[] {15, 35, 60, 82}), "config: save/load roundtrip");
 		// 古い既定値（20,45,70,90）が残った設定は新しい既定に移し、ファイルにも書き戻す
-		Files.writeString(cp, "{\"apiKey\":\"k\",\"rankThresholds\":[20,45,70,90]}");
+		Files.writeString(cp, "{\"apiKey\":\"k\",\"model\":\"m1\",\"budget\":50,\"timeoutSec\":200,\"extraKey\":1,\"weights\":{\"form\":2,\"coloring\":1,\"detail\":1},\"rankThresholds\":[20,45,70,90]}");
 		c2.load();
-		check(Arrays.equals(Rank.thresholds(), new int[] {15, 35, 60, 82}) && Files.readString(cp).contains("15, 35, 60, 82") && Files.readString(cp).contains("\"k\""), "config: old default thresholds migrated");
+		String mig = Files.readString(cp);
+		check(Arrays.equals(Rank.thresholds(), new int[] {15, 35, 60, 82}) && mig.contains("15, 35, 60, 82") && mig.contains("\"k\"") && mig.contains("\"m1\"")
+			&& mig.contains("\"budget\":50") && mig.contains("\"timeoutSec\":200") && mig.contains("\"extraKey\":1") && mig.contains("\"form\":2"), "config: old default thresholds migrated, other values kept");
 
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");

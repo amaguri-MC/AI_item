@@ -16,7 +16,7 @@ public enum Rank {
         this.durability = durability; this.budget = budget; this.color = color;
     }
 
-    /** 0-19 D / 20-44 C / 45-69 B / 70-89 A / 90-100 S（範囲外は丸める）。 */
+    /** 既定 0-14 D / 15-34 C / 35-59 B / 60-81 A / 82-100 S（設定で変えられる）（範囲外は丸める）。 */
     /** ランクの境目（C/B/A/S になる最低点）。サーバーが設定ファイルから setThresholds で変える。 */
     private static volatile int[] thresholds = {15, 35, 60, 82};
 
