@@ -5,6 +5,7 @@ import dev.pixelforge.common.OekakiPayloads.JudgeStatus;
 import dev.pixelforge.common.OekakiComponents;
 import dev.pixelforge.common.OekakiPayloads.SetHeldPose;
 import dev.pixelforge.common.OekakiPayloads.SubmitArmor;
+import dev.pixelforge.common.OekakiPayloads.SubmitPet;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawing;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawingRgb;
 import dev.pixelforge.colors.ColorUnlocks;
@@ -108,7 +109,7 @@ final class JudgeService {
 		byte[] copy = px.clone();
 		start(p, creative, payload.hint(),
 			() -> client.judgeAsync(copy, payload.hint() == null ? "" : payload.hint()),
-			(spec, author) -> DrawnItemFactory.create(spec, Drawing.of(copy), author));
+			(res, author) -> DrawnItemFactory.create(res.spec(), Drawing.of(copy), author));
 	}
 
 	/** 色無制限モード（クリエイティブ相当のみ）。 */
@@ -122,7 +123,7 @@ final class JudgeService {
 			argb[i] = (src[i] >>> 24) >= 128 ? (src[i] | 0xFF000000) : 0;
 		start(p, true, payload.hint(),
 			() -> client.judgeAsyncRgb(argb, payload.hint() == null ? "" : payload.hint()),
-			(spec, author) -> DrawnItemFactory.createRgb(spec, argb, author));
+			(res, author) -> DrawnItemFactory.createRgb(res.spec(), argb, author));
 	}
 
 	/** 防具モード。slot・インデックス・色の表を検証し、サバイバルは用紙＋解放済み染料の RGB と完全一致を要求する。 */
@@ -156,7 +157,28 @@ final class JudgeService {
 		ArmorSkin skin = ArmorSkin.decode(slots[payload.slot()], pal.clone(), idx.clone());
 		start(p, creative, payload.hint(),
 			() -> client.judgeArmorAsync(skin, payload.hint() == null ? "" : payload.hint()),
-			(spec, author) -> DrawnItemFactory.createArmor(spec, skin, author), true);
+			(res, author) -> DrawnItemFactory.createArmor(res.spec(), skin, author), true);
+	}
+
+	/** ペット。サバイバルは用紙＋全画素が解放済み染料の RGB と完全一致、クリエイティブは自由な色。持ち方は付けない。 */
+	static void onSubmitPet(ServerPlayer p, SubmitPet payload) {
+		if (!checkBusy(p)) return;
+		int[] src = payload.argb();
+		if (src == null || src.length != Drawing.SIZE * Drawing.SIZE) { fail(p, "絵のデータが正しくないよ"); return; }
+		boolean creative = ColorUnlocks.isCreativeLike(p);
+		int mask = ColorUnlocks.allowedMask(p);
+		int[] argb = new int[src.length];
+		for (int i = 0; i < src.length; i++) {
+			if ((src[i] >>> 24) < 128) continue; // 透明（アルファは 0 か 255 に丸める）
+			argb[i] = src[i] | 0xFF000000;
+			if (creative) continue;
+			int rgb = src[i] & 0xFFFFFF, dye = -1;
+			for (int c = 0; c < 16; c++) if (Palette.RGB[c] == rgb) dye = c;
+			if (dye < 0 || ((mask >> dye) & 1) == 0) { fail(p, "まだ使えない色が入っているよ"); return; }
+		}
+		start(p, creative, payload.hint(),
+			() -> client.judgePetAsync(argb, payload.hint() == null ? "" : payload.hint()),
+			(res, author) -> DrawnItemFactory.createPet(res.spec(), argb, res.fly(), author), true);
 	}
 
 	/** 同時実行・連投の検査。通れば true。 */
@@ -174,7 +196,7 @@ final class JudgeService {
 	}
 
 	private interface Judge { CompletableFuture<ClaudeClient.JudgeResult> run(); }
-	private interface Maker { ItemStack make(ItemSpec spec, String author); }
+	private interface Maker { ItemStack make(ClaudeClient.JudgeResult res, String author); }
 
 	private static void start(ServerPlayer p, boolean creative, String hint, Judge judge, Maker maker) {
 		start(p, creative, hint, judge, maker, false);
@@ -215,7 +237,7 @@ final class JudgeService {
 		ItemStack stack;
 		ItemSpec spec = res.spec();
 		try {
-			stack = maker.make(spec, author);
+			stack = maker.make(res, author);
 		} catch (RuntimeException e) {
 			LOG.warn("DrawnItemFactory.create failed: {}", e.toString());
 			refund(p, creative);

@@ -68,11 +68,11 @@ public final class DrawingSpecialRenderer implements SpecialModelRenderer<Drawin
 	/**
 	 * HeldPose の javadoc の順（点に対して 反転 → 回転 → 拡大 → 平行移動）を、絵の中心 (0.5, 0.5, 0.5) を基準に掛ける。
 	 * 行列は後から積んだものが先に効くので、書く順は逆になる。回転は絵を表（+Z）から見て時計回りが正 → Z 軸まわりに -rot。
-	 * dx, dy は 1/16 ブロック単位で、絵の右・上が正。
+	 * dx, dy, dz は 1/16 ブロック単位で、絵の右・上・表側（+Z）が正。
 	 */
 	static void applyHeldPose(PoseStack ps, HeldPose p) {
 		ps.translate(0.5f, 0.5f, 0.5f);
-		ps.translate(p.dx() / 16f, p.dy() / 16f, 0f);
+		ps.translate(p.dx() / 16f, p.dy() / 16f, p.dz() / 16f);   // dz: 絵の面に垂直（表 +Z 側が正）
 		ps.scale(p.scale(), p.scale(), p.scale());
 		if (p.rot() != 0) ps.mulPose(Axis.ZP.rotationDegrees(-p.rot()));
 		if (p.flip()) ps.scale(-1f, 1f, 1f);

@@ -49,6 +49,11 @@ public final class OekakiComponents {
 			.networkSynchronized(ByteBufCodecs.STRING_UTF8.map(dev.pixelforge.core.HeldPose::decode, dev.pixelforge.core.HeldPose::encode))
 			.build());
 
+	/** ペットの動き方（true = 浮く＝頭の横、false = 歩く＝足元）。kind=PET のアイテムに付く。 */
+	public static final DataComponentType<Boolean> PET_FLY = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("pet_fly"), DataComponentType.<Boolean>builder()
+			.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL).build());
+
 	/** 保存形式: "SLOT;色の表(8桁16進の連続);番号(2桁16進の連続)"。 */
 	public static String skinToString(dev.pixelforge.core.ArmorSkin k) {
 		return k.slot().name() + ";" + argbToHex(k.palette()) + ";" + toHex(k.indices());

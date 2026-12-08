@@ -28,8 +28,9 @@ public final class ClaudeClient {
 	public static final int SCALE = 8, ARMOR_SCALE = 4, MAX_TOKENS = 600;
 
 	/** 鑑定結果。fallback=true ならローカル判定。 */
-	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) {
-		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null); }
+	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly) {
+		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null, false); }
+		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) { this(spec, fallback, scores, false); }
 	}
 
 	private final JudgeConfig config;
@@ -61,14 +62,14 @@ public final class ClaudeClient {
 	/** 防具: 展開図の PNG を送る。返答は kind=ARMOR・damage 0 に直す。 */
 	public CompletableFuture<JudgeResult> judgeArmorAsync(ArmorSkin skin, String hint) {
 		long seed = skin.hashCode();
-		return run(() -> Balance.clamp(LocalJudge.judgeArmor(skin, seed)), PngEncoder.fromArmor(skin, ARMOR_SCALE), hint, skin.slot(),
-			spec -> withKind(spec, ItemKind.ARMOR, 0));
+		return run(() -> new JudgeResult(Balance.clamp(LocalJudge.judgeArmor(skin, seed)), true), PngEncoder.fromArmor(skin, ARMOR_SCALE), hint,
+			MODE_ARMOR, skin.slot(), spec -> withKind(spec, ItemKind.ARMOR, 0), null);
 	}
 
 	private CompletableFuture<JudgeResult> run(Drawing drawing, byte[] png, String hint) {
 		long seed = Arrays.hashCode(drawing.toBytes());
-		return run(() -> Balance.clamp(LocalJudge.judge(drawing, seed)), png, hint, null,
-			spec -> spec.kind() == ItemKind.ARMOR ? withKind(spec, ItemKind.CHARM, spec.damage()) : spec); // 通常の絵に ARMOR は無い
+		return run(() -> new JudgeResult(Balance.clamp(LocalJudge.judge(drawing, seed)), true), png, hint, MODE_ITEM, null,
+			spec -> spec.kind() == ItemKind.ARMOR || spec.kind() == ItemKind.PET ? withKind(spec, ItemKind.CHARM, spec.damage()) : spec, null); // 通常の絵に ARMOR/PET は無い
 	}
 
 	/** kind と damage を差し替えた仕様。 */
@@ -76,13 +77,26 @@ public final class ClaudeClient {
 		return new ItemSpec(kind, s.name(), s.description(), damage, s.attackSpeed(), s.durability(), s.cooldownTicks(), s.effects(), s.quality());
 	}
 
-	private CompletableFuture<JudgeResult> run(java.util.function.Supplier<ItemSpec> localJudge, byte[] png, String hint,
-											   dev.pixelforge.core.ArmorSlot armorSlot, java.util.function.UnaryOperator<ItemSpec> fix) {
+	/** ペット: 実際の色の PNG を送る。返答は kind=PET・role に合わせた効果・power=1 に整える。ローカル判定は judge 側で行う。 */
+	public CompletableFuture<JudgeResult> judgePetAsync(int[] argb, String hint) {
+		int[] a = new int[Drawing.SIZE * Drawing.SIZE];
+		System.arraycopy(argb, 0, a, 0, Math.min(argb.length, a.length));
+		Drawing d = Drawing.fromArgb(a);
+		long seed = Arrays.hashCode(d.toBytes());
+		return run(() -> PetJudge.local(d, seed), PngEncoder.fromArgb(a, Drawing.SIZE, SCALE), hint, MODE_PET, null,
+			spec -> withKind(spec, ItemKind.PET, 0), (res, text) -> PetJudge.fix(res, text));
+	}
+
+	static final int MODE_ITEM = 0, MODE_ARMOR = 1, MODE_PET = 2;
+
+	private CompletableFuture<JudgeResult> run(java.util.function.Supplier<JudgeResult> localJudge, byte[] png, String hint, int mode,
+											   dev.pixelforge.core.ArmorSlot armorSlot, java.util.function.UnaryOperator<ItemSpec> fix,
+											   java.util.function.BiFunction<JudgeResult, String, JudgeResult> post) {
 		String key = config.effectiveKey();
-		if (key.isEmpty()) return CompletableFuture.completedFuture(new JudgeResult(localJudge.get(), true));
+		if (key.isEmpty()) return CompletableFuture.completedFuture(localJudge.get());
 		try {
 			int timeoutSec = config.timeoutSec();
-			String body = buildRequestBody(config.model(), png, hint, armorSlot);
+			String body = buildRequestBody(config.model(), png, hint, armorSlot, mode == MODE_PET);
 			HttpRequest req = HttpRequest.newBuilder(endpoint)
 				.timeout(Duration.ofSeconds(timeoutSec))
 				.header("content-type", "application/json")
@@ -95,11 +109,12 @@ public final class ClaudeClient {
 				.thenApply(res -> {
 					if (res.statusCode() != 200) throw new IllegalStateException("HTTP " + res.statusCode());
 					String text = extractText(res.body());
-					return build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights());
+					JudgeResult r = build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights());
+					return post == null ? r : post.apply(r, text);
 				})
-				.exceptionally(e -> new JudgeResult(localJudge.get(), true));
+				.exceptionally(e -> localJudge.get());
 		} catch (RuntimeException e) {
-			return CompletableFuture.completedFuture(new JudgeResult(localJudge.get(), true));
+			return CompletableFuture.completedFuture(localJudge.get());
 		}
 	}
 
@@ -129,7 +144,13 @@ public final class ClaudeClient {
 
 	/** armorSlot が null なら通常の絵、あれば防具の展開図。 */
 	public static String buildRequestBody(String model, byte[] png, String hint, dev.pixelforge.core.ArmorSlot armorSlot) {
-		String userText = armorSlot == null
+		return buildRequestBody(model, png, hint, armorSlot, false);
+	}
+
+	public static String buildRequestBody(String model, byte[] png, String hint, dev.pixelforge.core.ArmorSlot armorSlot, boolean pet) {
+		String userText = pet
+			? "この絵（32x32のドット絵を8倍にしたもの。薄いグレーの市松模様は何も描かれていない場所）は、プレイヤーについてくる小さなペット（相棒）です。ペットとして鑑定して、仕様をJSONだけで返してください。"
+			: armorSlot == null
 			? "この絵（32x32のドット絵を8倍にしたもの。薄いグレーの市松模様は何も描かれていない場所）を鑑定して、アイテムの仕様をJSONだけで返してください。"
 			: "Minecraft の防具（部位: " + armorSlot.label() + "）。展開図。面の外と面どうしの隙間は暗いグレー、面の中の薄いグレーの市松模様は何も描かれていない場所。"
 				+ "防具のテクスチャとして鑑定して、アイテムの仕様をJSONだけで返してください。";
@@ -139,7 +160,7 @@ public final class ClaudeClient {
 		}
 		return "{\"model\":" + JsonLite.quote(model)
 			+ ",\"max_tokens\":" + MAX_TOKENS
-			+ ",\"system\":" + JsonLite.quote(armorSlot == null ? systemPrompt() : systemPrompt(true))
+			+ ",\"system\":" + JsonLite.quote(pet ? systemPrompt(false, true) : armorSlot == null ? systemPrompt() : systemPrompt(true))
 			+ ",\"messages\":[{\"role\":\"user\",\"content\":["
 			+ "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\""
 			+ Base64.getEncoder().encodeToString(png) + "\"}},"
@@ -158,7 +179,9 @@ public final class ClaudeClient {
 
 	public static String systemPrompt() { return systemPrompt(false); }
 
-	public static String systemPrompt(boolean armor) {
+	public static String systemPrompt(boolean armor) { return systemPrompt(armor, false); }
+
+	public static String systemPrompt(boolean armor, boolean pet) {
 		StringBuilder rt = new StringBuilder();
 		for (Rank r : Rank.values()) {
 			rt.append("- ").append(r.name()).append(": damage ").append(r.damageCap())
@@ -202,6 +225,14 @@ public final class ClaudeClient {
 			- kind は必ず "ARMOR"、damage は必ず 0。防具としての見た目（模様・色使い・ディテール・全体のまとまり）で scores を採点する。
 			- effects は着ている間の自分への効果（RESISTANCE・REGEN・SPEED・JUMP・NIGHT_VISION・WATER_BREATHING など）と、殴ってきた相手への反撃の効果（FIRE・FREEZE・POISON など）から選ぶ。
 			- name は「炎の兜」「氷の鎧」のように、色や模様と部位の言葉を組み合わせた日本語にする。
+			""" : "") + (pet ? """
+
+			【ペットモード】送られた絵は、プレイヤーについてくる小さなペット（相棒）です。手に持って戦うものではありません。
+			- kind は必ず "PET"、damage は 0。JSON に "fly" と "role" を加える。例: {"kind":"PET","name":"ふわふわおばけ","description":"...","fly":true,"role":"BUFF","scores":{...},"effects":[{"type":"SPEED","power":1}]}
+			- fly: 翼がある・浮いている・幽霊・魚（空中を泳ぐ）・妖精・雲・炎などは true（頭の横を飛ぶ）。四つ足・二足・這う生き物は false（足元を歩く）。
+			- role: "ATTACK"（近くの敵をつついて助ける。攻撃的な見た目・赤や黒・牙や角など）か "BUFF"（持ち主に効果を与える。穏やかな見た目）。
+			- role が ATTACK なら effects は空 []。role が BUFF なら effects に1つだけ（ランク S は2つまで）。type は SPEED, LUCK, NIGHT_VISION, JUMP, WATER_BREATHING, REGEN のうち絵に合うものだけ。power は必ず 1。
+			- name はペットの名前（例: 「ふわふわおばけ」「みどりのカエル」）。description は40字以内でペットの紹介。
 			""" : "");
 	}
 }

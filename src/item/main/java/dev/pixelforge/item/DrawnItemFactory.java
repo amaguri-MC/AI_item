@@ -68,7 +68,7 @@ public final class DrawnItemFactory {
 		stack.set(OekakiComponents.DRAWING, Drawing.fromArgb(icon).toBytes());
 		stack.set(OekakiComponents.SPEC, spec);
 		stack.set(DataComponents.CUSTOM_NAME, Component.literal(spec.name()).withStyle(Style.EMPTY.withColor(rank.color()).withItalic(false).withBold(rank == Rank.S)));
-		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author, slot)));
+		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author, slot, null)));
 		durability(stack, spec);
 		net.minecraft.world.entity.EquipmentSlot eq = switch (slot) {
 			case HEAD -> net.minecraft.world.entity.EquipmentSlot.HEAD;
@@ -93,6 +93,19 @@ public final class DrawnItemFactory {
 		return stack;
 	}
 
+	/** ペット（kind=PET）。手に持っても何もしない。出現と動きは pet 担当が PET_FLY / SPEC を見て行う。最大スタック 1。 */
+	public static ItemStack createPet(ItemSpec spec, int[] argb, boolean fly, String author) {
+		ItemStack stack = new ItemStack(ItemMod.DRAWN_ITEM, 1);
+		stack.set(OekakiComponents.DRAWING_RGB, argb.clone());
+		stack.set(OekakiComponents.DRAWING, Drawing.fromArgb(argb).toBytes());
+		stack.set(OekakiComponents.PET_FLY, fly);
+		stack.set(OekakiComponents.SPEC, spec);
+		Rank rank = spec.rank();
+		stack.set(DataComponents.CUSTOM_NAME, Component.literal(spec.name()).withStyle(Style.EMPTY.withColor(rank.color()).withItalic(false).withBold(rank == Rank.S)));
+		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author, null, fly)));
+		return stack;
+	}
+
 	public static ItemStack create(ItemSpec spec, Drawing drawing, String author) {
 		if (spec.kind() == ItemKind.ARMOR) // 保険: 防具は createArmor からだけ。普通の絵ならお守り扱い
 			spec = new ItemSpec(ItemKind.CHARM, spec.name(), spec.description(), spec.damage(), spec.attackSpeed(),
@@ -103,7 +116,7 @@ public final class DrawnItemFactory {
 		stack.set(OekakiComponents.DRAWING, pixels);
 		stack.set(OekakiComponents.SPEC, spec);
 		stack.set(DataComponents.CUSTOM_NAME, name(spec, drawing));
-		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author, null)));
+		stack.set(DataComponents.LORE, new ItemLore(lore(spec, author, null, null)));
 		String group = "cd/" + Integer.toHexString(Arrays.hashCode(pixels) * 31 + spec.hashCode());
 
 		switch (spec.kind()) {
@@ -140,7 +153,7 @@ public final class DrawnItemFactory {
 				durability(stack, spec);
 				stack.set(DataComponents.BLOCKS_ATTACKS, shield());
 			}
-			case ARMOR -> {} // 防具は createArmor で作る（ここに来た場合は部品なし）
+			case PET, ARMOR -> {} // 防具は createArmor で作る（ここに来た場合は部品なし）
 		}
 		return stack;
 	}
@@ -213,11 +226,11 @@ public final class DrawnItemFactory {
 		return r << 16 | g << 8 | b;
 	}
 
-	private static List<Component> lore(ItemSpec spec, String author, ArmorSlot slot) {
+	private static List<Component> lore(ItemSpec spec, String author, ArmorSlot slot, Boolean petFly) {
 		List<Component> out = new ArrayList<>();
 		Rank rank = spec.rank();
 		out.add(line(Component.translatable("oekaki.item.lore.rank", rank.name()), rank.color()));
-		String kindKey = slot != null ? "oekaki.item.kind.armor." + slot.name().toLowerCase() : "oekaki.item.kind." + spec.kind().name().toLowerCase();
+		String kindKey = petFly != null ? (petFly ? "oekaki.item.pet.fly" : "oekaki.item.pet.walk") : slot != null ? "oekaki.item.kind.armor." + slot.name().toLowerCase() : "oekaki.item.kind." + spec.kind().name().toLowerCase();
 		out.add(line(Component.translatable(kindKey), 0x8FA3B8));
 		String d = spec.description();
 		for (int i = 0; i < d.length(); ) {
@@ -225,7 +238,15 @@ public final class DrawnItemFactory {
 			out.add(line(Component.literal(d.substring(i, end)), 0xBBBBBB));
 			i = end;
 		}
-		for (Effect e : spec.effects()) {
+		if (petFly != null) {
+			if (spec.effects().isEmpty()) {
+				String[] hearts = {"0.5", "0.75", "1", "1.25", "1.5"}; // 与えるダメージ（体力値 1〜3）をハートで
+				out.add(line(Component.translatable("oekaki.item.pet.attack", hearts[rank.ordinal()]), 0xFF7A7A));
+			}
+			for (Effect e : spec.effects()) {
+				out.add(line(Component.translatable("oekaki.item.pet.buff." + e.type().name().toLowerCase()), EffectInfo.of(e.type()).color()));
+			}
+		} else for (Effect e : spec.effects()) {
 			EffectInfo.Info info = EffectInfo.of(e.type());
 			MutableComponent l = Component.literal(info.symbol() + " ").append(Component.translatable(info.langKey())).append(" " + EffectInfo.roman(e.power()));
 			out.add(line(l, info.color()));

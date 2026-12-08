@@ -63,7 +63,7 @@ final class CanvasScreen extends Screen {
 	}
 	private List<Place> places = List.of();
 	private Place lockP;                    // 操作を始めた面（防具）
-	private int slotRowY, tabItemX, tabArmorX, tabW1, tabW2;
+	private int slotRowY, tabItemX, tabArmorX, tabPetX, tabW1, tabW2, tabW3;
 	private final Armor3DView view3 = new Armor3DView();
 	private final HeldView heldView = new HeldView();
 	private int tabHeldX, tabHeldW, bgBtnX, bgBtnY;
@@ -210,6 +210,8 @@ final class CanvasScreen extends Screen {
 		tabW2 = f.width(t("oekaki.canvas.mode.armor"));
 		tabItemX = 10 + (int) (f.width(t("oekaki.canvas.title")) * 1.5F) + 12;
 		tabArmorX = tabItemX + tabW1 + 12;
+		tabW3 = f.width(t("oekaki.canvas.mode.pet"));
+		tabPetX = tabArmorX + tabW2 + 12;
 		aw = S;
 		ah = S;
 		if (draft.armorMode) {   // 展開図は横長なので、列の間いっぱいに使う
@@ -367,9 +369,18 @@ final class CanvasScreen extends Screen {
 		click();
 	}
 
-	private void setArmorMode(boolean armor) {
-		if (draft.armorMode == armor) return;
+	private void setPetMode() {
+		if (draft.petMode) return;
 		cancelStroke();
+		draft.armorMode = false;
+		draft.petMode = true;
+		click();
+	}
+
+	private void setArmorMode(boolean armor) {
+		if (draft.armorMode == armor && !draft.petMode) return;
+		cancelStroke();
+		draft.petMode = false;
 		draft.armorMode = armor;
 		if (armor && draft.view3d && draft.tool == TOOL_LINE) draft.tool = TOOL_PEN;
 		click();
@@ -420,12 +431,15 @@ final class CanvasScreen extends Screen {
 		g.text(f, t("oekaki.canvas.title"), 0, 0, PINK, false);
 		g.pose().popMatrix();
 		boolean am = draft.armorMode;
-		g.text(f, t("oekaki.canvas.mode.item"), tabItemX, 9, am ? MUTED : INK, false);
+		boolean pm = draft.petMode;
+		g.text(f, t("oekaki.canvas.mode.item"), tabItemX, 9, am || pm ? MUTED : INK, false);
 		g.text(f, t("oekaki.canvas.mode.armor"), tabArmorX, 9, am ? INK : MUTED, false);
-		g.fill(am ? tabArmorX : tabItemX, 17, (am ? tabArmorX + tabW2 : tabItemX + tabW1), 19, PINK);
-		tabHeldX = tabArmorX + tabW2 + 14;
+		g.text(f, t("oekaki.canvas.mode.pet"), tabPetX, 9, pm ? INK : MUTED, false);
+		int ux = pm ? tabPetX : am ? tabArmorX : tabItemX, uw = pm ? tabW3 : am ? tabW2 : tabW1;
+		g.fill(ux, 17, ux + uw, 19, PINK);
+		tabHeldX = tabPetX + tabW3 + 14;
 		tabHeldW = f.width(t("oekaki.canvas.held.tab"));
-		if (!am) {   // 「持ち方」（アイテムのみ）
+		if (!am && !pm) {   // 「持ち方」（アイテムのみ）
 			g.text(f, t("oekaki.canvas.held.tab"), tabHeldX, 9, draft.heldOpen ? INK : MUTED, false);
 			if (draft.heldOpen) g.fill(tabHeldX, 17, tabHeldX + tabHeldW, 19, PINK);
 		}
@@ -786,6 +800,11 @@ final class CanvasScreen extends Screen {
 		int px = lx + 1, py = prevY + 11;
 		g.fill(px - 1, py - 1, px + 33, py + 33, RULE);
 		drawBg(g, px, py, 32, 32, 4);
+		boolean pet = draft.petMode;
+		if (pet) {   // ペットは上下にふわふわさせて見せる（箱の中に収めるため、箱からはみ出す分は切る）
+			g.enableScissor(px, py, px + 32, py + 32);
+			py += 2 + (int) Math.round(Math.sin(System.currentTimeMillis() / 280.0) * 2);
+		}
 		for (int y = 0; y < 32; y++) {
 			int x = 0;
 			while (x < 32) {
@@ -797,6 +816,7 @@ final class CanvasScreen extends Screen {
 				x = x2;
 			}
 		}
+		if (pet) g.disableScissor();
 	}
 
 	private static int dim(int rgb) {
@@ -832,7 +852,7 @@ final class CanvasScreen extends Screen {
 
 	// ------------------------------------------------------------------ 手に持った時（持ち方）
 
-	private boolean heldPanel() { return !draft.armorMode && draft.heldOpen; }
+	private boolean heldPanel() { return !draft.armorMode && !draft.petMode && draft.heldOpen; }
 
 	private record HBtn(String label, int action, int x, int y, int w) {}
 
@@ -899,11 +919,11 @@ final class CanvasScreen extends Screen {
 		HeldPose p = draft.pose;
 		click();
 		switch (a) {
-			case 0 -> { int r = p.rot() - 15; if (r < -180) r += 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy()); }
-			case 1 -> { int r = p.rot() + 15; if (r > 180) r -= 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy()); }
-			case 2 -> draft.pose = new HeldPose(p.rot(), !p.flip(), p.scale(), p.dx(), p.dy());
-			case 3 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() - 0.1f) * 10) / 10f, p.dx(), p.dy());
-			case 4 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() + 0.1f) * 10) / 10f, p.dx(), p.dy());
+			case 0 -> { int r = p.rot() - 15; if (r < -180) r += 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy(), p.dz()); }
+			case 1 -> { int r = p.rot() + 15; if (r > 180) r -= 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy(), p.dz()); }
+			case 2 -> draft.pose = new HeldPose(p.rot(), !p.flip(), p.scale(), p.dx(), p.dy(), p.dz());
+			case 3 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() - 0.1f) * 10) / 10f, p.dx(), p.dy(), p.dz());
+			case 4 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() + 0.1f) * 10) / 10f, p.dx(), p.dy(), p.dz());
 			// 位置: ボタンの向き＝既定のプレビュー（斜め前）の画面上の向き。HeldPose の dx/dy（絵の右・上）へ変換する
 			case 5 -> draft.pose = HeldDummyView.moveOnScreen(p, -1, 0);   // 左
 			case 6 -> draft.pose = HeldDummyView.moveOnScreen(p, 1, 0);    // 右
@@ -916,7 +936,7 @@ final class CanvasScreen extends Screen {
 
 	private void sendPose(boolean applyToHeld) {
 		HeldPose p = draft.pose;
-		ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy(), applyToHeld));
+		ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(p, applyToHeld));
 	}
 
 	private void drawHint(GuiGraphicsExtractor g, Font f, int mx, int my, float partial) {
@@ -1019,7 +1039,8 @@ final class CanvasScreen extends Screen {
 		if (b == 0 && my < 19) {   // ヘッダーの「アイテム / 防具」
 			if (mx >= tabItemX - 3 && mx < tabItemX + tabW1 + 3) { setArmorMode(false); return true; }
 			if (mx >= tabArmorX - 3 && mx < tabArmorX + tabW2 + 3) { setArmorMode(true); return true; }
-			if (!draft.armorMode && mx >= tabHeldX - 3 && mx < tabHeldX + tabHeldW + 3) { click(); draft.heldOpen = !draft.heldOpen; return true; }
+			if (mx >= tabPetX - 3 && mx < tabPetX + tabW3 + 3) { setPetMode(); return true; }
+			if (!draft.armorMode && !draft.petMode && mx >= tabHeldX - 3 && mx < tabHeldX + tabHeldW + 3) { click(); draft.heldOpen = !draft.heldOpen; return true; }
 		}
 		if (b == 0 && draft.armorMode && my >= slotRowY - 1 && my < slotRowY + 12 && mx >= cx && mx < cx + aw) {
 			int i = Math.min(3, (int) ((mx - cx) / (aw / 4)));
@@ -1292,6 +1313,7 @@ final class CanvasScreen extends Screen {
 			return;
 		}
 		if (draft.armorMode) { submitArmor(); return; }
+		if (draft.petMode) { submitPet(); return; }
 		click();
 		draft.hint = draft.hint.length() > CanvasDraft.HINT_MAX ? draft.hint.substring(0, CanvasDraft.HINT_MAX) : draft.hint;
 		String hint = draft.hint.strip();
@@ -1303,6 +1325,25 @@ final class CanvasScreen extends Screen {
 		draft.takeForSubmit();   // 描きかけは消える（鑑定に失敗したら戻る）
 		if (rgb) ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawingRgb(argb, hint));
 		else ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(dye, hint));
+		StatusHud.set(StatusHud.JUDGING, t("oekaki.canvas.judging"));
+		Minecraft.getInstance().gui.setScreen(null);
+	}
+
+	/** ペットを SubmitPet（ARGB 1024）で送る。サバイバルは染料色だけ（染料でない色は近い染料に丸める。使えない色が混ざれば上で止まる）。 */
+	private void submitPet() {
+		int[] argb;
+		if (creative) {
+			argb = draft.toOpaqueArgb();
+		} else {
+			byte[] idx = draft.toDyeBytes();
+			argb = new int[idx.length];
+			for (int i = 0; i < idx.length; i++) argb[i] = idx[i] < 0 ? 0 : CanvasDraft.dyeArgb(idx[i]);
+		}
+		click();
+		draft.hint = draft.hint.length() > CanvasDraft.HINT_MAX ? draft.hint.substring(0, CanvasDraft.HINT_MAX) : draft.hint;
+		String hint = draft.hint.strip();
+		draft.takeForSubmit();   // 描きかけは消える（鑑定に失敗したら戻る）
+		ClientPlayNetworking.send(new OekakiPayloads.SubmitPet(argb, hint));
 		StatusHud.set(StatusHud.JUDGING, t("oekaki.canvas.judging"));
 		Minecraft.getInstance().gui.setScreen(null);
 	}

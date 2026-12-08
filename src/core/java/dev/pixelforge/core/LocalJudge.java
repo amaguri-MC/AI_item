@@ -492,6 +492,7 @@ public final class LocalJudge {
             case CHARM -> new String[]{"お守り", "指輪", "宝珠"};
             case SHIELD -> new String[]{"盾", "大盾", "丸盾"};
             case ARMOR -> new String[]{"防具"};
+            case PET -> new String[]{"相棒", "ちびすけ", "なかま"};
         };
     }
 
@@ -560,6 +561,7 @@ public final class LocalJudge {
             case CHARM -> "持つと力が湧くお守り";
             case SHIELD -> "身を守る盾";
             case ARMOR -> "身にまとう防具";
+            case PET -> "そばにいてくれる相棒";
         };
     }
 

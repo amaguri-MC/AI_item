@@ -139,6 +139,8 @@ final class CanvasDraft {
 	final Layer item = new Layer(null);
 	final Layer[] armor = {new Layer(ArmorSlot.HEAD), new Layer(ArmorSlot.CHEST), new Layer(ArmorSlot.LEGS), new Layer(ArmorSlot.FEET)};
 	boolean armorMode = false;
+	boolean petMode = false;             // ペットを描く（アイテムとは別の描きかけ）
+	final Layer pet = new Layer(null);
 	boolean view3d = true;               // 防具は既定で3D表示（false なら展開図）
 	double yaw = 25, pitch = 10, zoom = 1;   // 3D の視点
 	int bg = 0;                          // プレビューの背景色（0=市松 1=白 2=黒 3=灰 4=緑 5=青）。見た目だけ
@@ -155,7 +157,7 @@ final class CanvasDraft {
 	float hue = 0F, sat = 0F, val = 0F;   // 自由な色の HSV（色と同期）
 	final int[] recent = new int[16];     // 最近使った色（新しい順。0=空き）
 
-	Layer cur() { return armorMode ? armor[slotIndex] : item; }
+	Layer cur() { return petMode ? pet : armorMode ? armor[slotIndex] : item; }
 	ArmorSlot slot() { return ArmorSlot.values()[slotIndex]; }
 
 	static int dyeArgb(int i) { return 0xFF000000 | Palette.RGB[i]; }
@@ -291,7 +293,7 @@ final class CanvasDraft {
 	/** 今の層を送信して消す。失敗に備えて控えを持つ。 */
 	int[] takeForSubmit() {
 		pendingHint = hint;
-		if (!armorMode) { pendingPose = pose; pose = HeldPose.DEFAULT; }
+		if (!armorMode && !petMode) { pendingPose = pose; pose = HeldPose.DEFAULT; }
 		int[] out = cur().take();
 		hint = "";
 		return out;
@@ -303,7 +305,7 @@ final class CanvasDraft {
 			if (l.pending != null && l.isEmpty()) {
 				l.px = l.pending.clone();
 				if (CURRENT.hint.isEmpty()) CURRENT.hint = pendingHint;
-				if (l.slot == null && pendingPose != null) CURRENT.pose = pendingPose;
+				if (l == CURRENT.item && pendingPose != null) CURRENT.pose = pendingPose;
 			}
 			l.pending = null;
 		}
@@ -314,6 +316,7 @@ final class CanvasDraft {
 	private List<Layer> allLayers() {
 		List<Layer> l = new ArrayList<>();
 		l.add(item);
+		l.add(pet);
 		l.addAll(Arrays.asList(armor));
 		return l;
 	}
@@ -323,6 +326,7 @@ final class CanvasDraft {
 		for (Layer l : CURRENT.allLayers()) l.reset();
 		CURRENT.hint = "";
 		CURRENT.armorMode = false;
+		CURRENT.petMode = false;
 		CURRENT.pose = HeldPose.DEFAULT;
 		pendingHint = "";
 		pendingPose = null;

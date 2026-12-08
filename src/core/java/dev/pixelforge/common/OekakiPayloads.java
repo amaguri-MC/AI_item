@@ -47,12 +47,13 @@ public final class OekakiPayloads {
 	/** C2S（canvas 担当が送る / judge 担当が受ける）: 手に持った時の調整。
 	 *  applyToHeld=false: 次に完成するアイテムに付ける（完成ボタンの直前に送る）。
 	 *  applyToHeld=true: いまメインハンドに持っている描いたアイテム（防具以外）に付け直す。 */
-	public record SetHeldPose(int rot, boolean flip, float scale, float dx, float dy, boolean applyToHeld) implements CustomPacketPayload {
+	public record SetHeldPose(int rot, boolean flip, float scale, float dx, float dy, float dz, boolean applyToHeld) implements CustomPacketPayload {
+		public SetHeldPose(dev.pixelforge.core.HeldPose p, boolean applyToHeld) { this(p.rot(), p.flip(), p.scale(), p.dx(), p.dy(), p.dz(), applyToHeld); }
 		public static final Type<SetHeldPose> TYPE = new Type<>(Oekaki.id("set_held_pose"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, SetHeldPose> CODEC = StreamCodec.of(
-			(buf, p) -> { buf.writeVarInt(p.rot); buf.writeBoolean(p.flip); buf.writeFloat(p.scale); buf.writeFloat(p.dx); buf.writeFloat(p.dy); buf.writeBoolean(p.applyToHeld); },
-			buf -> new SetHeldPose(buf.readVarInt(), buf.readBoolean(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readBoolean()));
-		public dev.pixelforge.core.HeldPose pose() { return new dev.pixelforge.core.HeldPose(rot, flip, scale, dx, dy); }
+			(buf, p) -> { buf.writeVarInt(p.rot); buf.writeBoolean(p.flip); buf.writeFloat(p.scale); buf.writeFloat(p.dx); buf.writeFloat(p.dy); buf.writeFloat(p.dz); buf.writeBoolean(p.applyToHeld); },
+			buf -> new SetHeldPose(buf.readVarInt(), buf.readBoolean(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readBoolean()));
+		public dev.pixelforge.core.HeldPose pose() { return new dev.pixelforge.core.HeldPose(rot, flip, scale, dx, dy, dz); }
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
@@ -93,6 +94,16 @@ public final class OekakiPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/** C2S（canvas 担当が送る / judge 担当が受ける）: ペットの絵（ARGB 32x32＝1024、アルファ 0 = 透明）。
+	 *  サバイバル: 用紙1枚・全画素が解放済み染料の RGB と完全一致。クリエ: 自由な色。 */
+	public record SubmitPet(int[] argb, String hint) implements CustomPacketPayload {
+		public static final Type<SubmitPet> TYPE = new Type<>(Oekaki.id("submit_pet"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SubmitPet> CODEC = StreamCodec.of(
+			(buf, p) -> { buf.writeVarIntArray(p.argb); buf.writeUtf(p.hint, 64); },
+			buf -> new SubmitPet(buf.readVarIntArray(2048), buf.readUtf(64)));
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	/** S2C（judge 担当が送る / canvas 担当が受けて画面右上などに出す）: 鑑定の状況。state: 0=鑑定中 1=完成 2=失敗。text は日本語。 */
 	public record JudgeStatus(int state, String text) implements CustomPacketPayload {
 		public static final int JUDGING = 0, DONE = 1, FAILED = 2;
@@ -112,6 +123,7 @@ public final class OekakiPayloads {
 		PayloadTypeRegistry.serverboundPlay().register(SetHeldPose.TYPE, SetHeldPose.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ArchivePage.TYPE, ArchivePage.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ArchiveAction.TYPE, ArchiveAction.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(SubmitPet.TYPE, SubmitPet.CODEC);
 	}
 
 	private OekakiPayloads() {}

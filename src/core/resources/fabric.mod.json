@@ -15,12 +15,14 @@
       "dev.pixelforge.item.ItemMod",
       "dev.pixelforge.judge.JudgeMod",
       "dev.pixelforge.colors.ColorsMod",
-      "dev.pixelforge.archive.ArchiveMod"
+      "dev.pixelforge.archive.ArchiveMod",
+      "dev.pixelforge.pet.PetMod"
     ],
     "client": [
       "dev.pixelforge.canvas.client.CanvasClient",
       "dev.pixelforge.render.client.RenderClient",
-      "dev.pixelforge.archive.client.ArchiveClient"
+      "dev.pixelforge.archive.client.ArchiveClient",
+      "dev.pixelforge.pet.client.PetClient"
     ]
   },
   "mixins": [
@@ -52,6 +54,11 @@
     "oekaki.archive.mixins.json",
     {
       "config": "oekaki.archive.client.mixins.json",
+      "environment": "client"
+    },
+    "oekaki.pet.mixins.json",
+    {
+      "config": "oekaki.pet.client.mixins.json",
       "environment": "client"
     }
   ],

@@ -45,24 +45,34 @@ final class HeldDummyView {
 	private float yaw = DEFAULT_YAW;
 	private float zoom = 1F;
 
+	/** 位置ボタン 1 回の移動量（絵の画素）。 */
+	static final float MOVE_STEP = 2F;
+
 	/**
-	 * 位置ボタン: 画面上の向き (sx, sy)（右 +x・下 +y）に 1 画素ぶん動かす HeldPose を返す。
-	 * 既定の向き（yaw 30・カメラ 8°）で、三人称の右手の持ち方（ItemInHandLayer の Rx(-90)・Ry(180)・(1/16, 0.125, -0.625)、
+	 * 位置ボタン: 「プレイヤーを正面から見た時」の上下左右 (sx, sy)（見る人から見て右 +x・下 +y）へ MOVE_STEP 画素動かした HeldPose を返す。
+	 * rot・flip・scale と他の位置の成分はそのまま保つ。
+	 * 真正面（yaw 0・カメラ 0°）のカメラで、三人称の右手の持ち方（ItemInHandLayer の Rx(-90)・Ry(180)・(1/16, 0.125, -0.625)、
 	 * handheld の thirdperson_righthand [0,-90,55]・[0,4,0.5]/16・0.85、DrawingSpecialRenderer の HeldPose の掛け方）と
-	 * GuiGraphicsExtractor#entity の変換（scale(s,s,-s)・rotateZ(π)・rotateX(8°)・体 Ry(180-body)・scale(-1,-1,1)）を掛けて求めた、
-	 * 画面の向き → 絵の dx/dy の向き（長さ 1 に正規化）:
-	 *   左 = (dx +0.50, dy +0.87)  右 = (-0.50, -0.87)  上 = (+0.80, -0.60)  下 = (-0.80, +0.60)
-	 * （絵の右 dx+ は画面でほぼ上、絵の上 dy+ は画面で左下に見えるため、単純に dx/dy を割り当てると逆に見えていた）
+	 * GuiGraphicsExtractor#entity の変換を掛けて求めた画面上の向き（x 右・y 下・z 奥行き、比）:
+	 *   絵の右 dx+ → (0, -0.68, +0.51)、絵の上 dy+ → (0, +0.51, +0.68)、絵の面に垂直 dz+ → (+0.85, 0, 0)
+	 * よって 右 = dz+、左 = dz-、上 = 奥行きを打ち消して画面の上だけ (dx +0.80, dy -0.60)、下 = (dx -0.80, dy +0.60)。
 	 */
 	static HeldPose moveOnScreen(HeldPose p, int sx, int sy) {
-		float ddx = 0, ddy = 0;
-		if (sx < 0) { ddx += 0.50F; ddy += 0.87F; }
-		if (sx > 0) { ddx -= 0.50F; ddy -= 0.87F; }
+		float ddx = 0, ddy = 0, ddz = 0;
+		if (sx < 0) ddz -= 1F;
+		if (sx > 0) ddz += 1F;
 		if (sy < 0) { ddx += 0.80F; ddy -= 0.60F; }
 		if (sy > 0) { ddx -= 0.80F; ddy += 0.60F; }
-		float nx = Math.round((p.dx() + ddx) * 100F) / 100F, ny = Math.round((p.dy() + ddy) * 100F) / 100F;
-		return new HeldPose(p.rot(), p.flip(), p.scale(), nx, ny);
+		return new HeldPose(p.rot(), p.flip(), p.scale(), r2(p.dx() + ddx * MOVE_STEP), r2(p.dy() + ddy * MOVE_STEP), r2(p.dz() + ddz * MOVE_STEP));
 	}
+
+	private static float r2(float v) { return Math.round(v * 100F) / 100F; }
+
+	/** gametest 用: 次に描く時のダミーの向き（null = 変えない）。 */
+	private static Float pendingYaw;
+
+	/** gametest 用: ダミーの向きを yaw（0 = 真正面、既定 30）にする。今開いている画面にも次のフレームから効く。 */
+	static void setYawForTest(double yaw) { pendingYaw = (float) yaw; }
 
 	void rotate(double deg) {
 		yaw += (float) deg;
@@ -78,6 +88,7 @@ final class HeldDummyView {
 			if (mc.level == null || mc.player == null || x1 - x0 < 8 || y1 - y0 < 8) return;
 			RemotePlayer p = ensureDummy(mc);
 			if (p == null) return;
+			if (pendingYaw != null) { yaw = pendingYaw; pendingYaw = null; }
 			ensureStack(item, pose == null ? HeldPose.DEFAULT : pose);
 			p.setItemInHand(InteractionHand.MAIN_HAND, stack);
 			p.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);

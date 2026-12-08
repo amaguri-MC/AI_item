@@ -110,6 +110,10 @@ public class JudgeTest {
 				case "ok" -> "{\"content\":[{\"type\":\"text\",\"text\":\"```json\\n{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える剣\\\",\\\"quality\\\":30,\\\"damage\\\":12,\\\"attackSpeed\\\":1.6,\\\"durability\\\":250,\\\"cooldownTicks\\\":0,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"POISON\\\",\\\"power\\\":3}]}\\n```\"}]}";
 				case "armorkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"ARMOR\\\",\\\"name\\\":\\\"鉄の鎧\\\",\\\"description\\\":\\\"硬い\\\",\\\"quality\\\":50,\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
 				case "scores" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える\\\",\\\"quality\\\":95,\\\"scores\\\":{\\\"form\\\":62,\\\"coloring\\\":48,\\\"detail\\\":40},\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
+				case "petbuff" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"BUFF\\\",\\\"scores\\\":{\\\"form\\\":50,\\\"coloring\\\":50,\\\"detail\\\":50},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
+				case "petbuffS" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"BUFF\\\",\\\"scores\\\":{\\\"form\\\":95,\\\"coloring\\\":95,\\\"detail\\\":95},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
+				case "petatk" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"ATTACK\\\",\\\"scores\\\":{\\\"form\\\":50,\\\"coloring\\\":50,\\\"detail\\\":50},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
+				case "petkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"PET\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"x\\\",\\\"effects\\\":[]}\"}]}";
 				case "garbage" -> "{\"content\":[{\"type\":\"text\",\"text\":\"ごめん、わからない\"}]}";
 				case "notjson" -> "<html>";
 				default -> "{\"error\":{}}";
@@ -167,6 +171,47 @@ public class JudgeTest {
 		mode.set("ok");
 		var s4 = cl.judgeAsync(px, "").get();
 		check(s4.scores() == null && s4.spec().quality() == 30, "no scores -> uses quality");
+		// ペット: 返答を整える
+		mode.set("petbuff");
+		var p1 = cl.judgePetAsync(argb, "").get();
+		check(!p1.fallback() && p1.spec().kind() == ItemKind.PET && p1.fly() && p1.spec().damage() == 0 && p1.spec().effects().size() == 1
+			&& p1.spec().effects().get(0).type() == EffectType.SPEED && p1.spec().effects().get(0).power() == 1, "pet: BUFF -> 1 allowed effect, power 1, fly");
+		mode.set("petbuffS");
+		var p2 = cl.judgePetAsync(argb, "").get();
+		check(p2.spec().rank() == Rank.S && p2.spec().effects().size() == 2 && p2.spec().effects().stream().allMatch(e -> e.power() == 1 && PetJudge.BUFFS.contains(e.type())), "pet: S has 2 buffs");
+		mode.set("petatk");
+		var p3 = cl.judgePetAsync(argb, "").get();
+		check(p3.spec().kind() == ItemKind.PET && p3.spec().effects().isEmpty(), "pet: ATTACK -> no effects");
+		check(gotBody.get().contains("ペット") && gotBody.get().contains("ペットモード"), "pet: prompt");
+		mode.set("500");
+		var p4 = cl.judgePetAsync(argb, "").get();
+		check(p4.fallback() && p4.spec().kind() == ItemKind.PET && p4.spec().quality() <= 75, "pet: failure -> local pet");
+		// 通常の絵で PET が返れば CHARM
+		mode.set("petkind");
+		check(cl.judgeAsync(px, "").get().spec().kind() == ItemKind.CHARM, "normal: PET -> CHARM");
+		// ローカル判定: 浮く／歩く、役割
+		Drawing blob = new Drawing(), legs = new Drawing();
+		for (int y = 8; y < 20; y++) for (int x = 8; x < 20; x++) { blob.set(x, y, Palette.YELLOW); legs.set(x, y, Palette.YELLOW); }
+		for (int y = 20; y < 32; y++) { legs.set(9, y, Palette.YELLOW); legs.set(10, y, Palette.YELLOW); legs.set(17, y, Palette.YELLOW); legs.set(18, y, Palette.YELLOW); }
+		check(PetJudge.looksFlying(blob), "local pet: no legs -> fly");
+		check(!PetJudge.looksFlying(legs), "local pet: legs -> walk");
+		var lp = PetJudge.local(legs, 1);
+		check(!lp.fly() && lp.spec().effects().size() == 1 && lp.spec().effects().get(0).type() == EffectType.SPEED, "local pet: yellow -> SPEED");
+		Drawing red = new Drawing(), blue = new Drawing(), blk = new Drawing(), grn = new Drawing(), pink = new Drawing(), wht = new Drawing(), pur = new Drawing();
+		Drawing[] ds = {red, blue, blk, grn, pink, wht, pur};
+		int[] cs = {Palette.RED, Palette.BLUE, Palette.BLACK, Palette.GREEN, Palette.PINK, Palette.WHITE, Palette.PURPLE};
+		for (int i = 0; i < ds.length; i++) for (int y = 8; y < 16; y++) for (int x = 8; x < 16; x++) ds[i].set(x, y, cs[i]);
+		EffectType[] want = {null, EffectType.WATER_BREATHING, EffectType.NIGHT_VISION, EffectType.JUMP, EffectType.REGEN, EffectType.LUCK, EffectType.NIGHT_VISION};
+		boolean allOk = true;
+		for (int i = 0; i < ds.length; i++) {
+			var r = PetJudge.local(ds[i], 3);
+			boolean ok = want[i] == null ? r.spec().effects().isEmpty() : r.spec().effects().size() == 1 && r.spec().effects().get(0).type() == want[i];
+			if (!ok) { System.out.println("  mismatch color " + cs[i] + " -> " + r.spec().effects()); allOk = false; }
+			allOk &= r.spec().name().length() >= 2 && r.spec().name().length() <= 12 && r.spec().kind() == ItemKind.PET;
+		}
+		check(allOk, "local pet: role/buff by color, names 2..12");
+		check(PetJudge.local(new Drawing(), 1).spec().kind() == ItemKind.PET, "local pet: empty drawing ok");
+		check(PetJudge.local(legs, 7).equals(PetJudge.local(legs, 7)), "local pet: deterministic");
 		// 色無制限（ARGB）: 画像ブロックが送られ、結果が返る
 		mode.set("ok");
 		var rr = cl.judgeAsyncRgb(argb, "").get();

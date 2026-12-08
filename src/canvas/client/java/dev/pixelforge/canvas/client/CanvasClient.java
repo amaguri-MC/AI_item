@@ -63,6 +63,15 @@ public class CanvasClient implements ClientModInitializer {
 		Minecraft.getInstance().gui.setScreen(new CanvasScreen(creative ? 0xFFFF : 0x8001, creative));
 	}
 
+	/** gametest 用（クライアントスレッドから呼ぶ）: ペットモードで開く。argb32 は 32x32 ARGB（null 可）。 */
+	public static void openPetForTest(boolean creative, int[] argb32) {
+		CanvasDraft d = CanvasDraft.CURRENT;
+		d.armorMode = false;
+		d.petMode = true;
+		if (argb32 != null) System.arraycopy(argb32, 0, d.pet.px, 0, Math.min(d.pet.px.length, argb32.length));
+		Minecraft.getInstance().gui.setScreen(new CanvasScreen(creative ? 0xFFFF : 0x8001, creative));
+	}
+
 	private static void onOpen(OekakiPayloads.OpenCanvas p) {
 		Minecraft mc = Minecraft.getInstance();
 		Screen s = mc.gui.screen();
@@ -78,4 +87,6 @@ public class CanvasClient implements ClientModInitializer {
 
 	/** gametest 用: 持ち方パネルのボタンを押す（CanvasScreen.heldAction と同じ番号）。 */
 	public static void heldActionForTest(int a) { CanvasScreen.heldActionForTest(a); }
+	/** gametest 用: 持ち方プレビューのダミーの向き（度。0 = 真正面、既定 30）。 */
+	public static void heldYawForTest(double yaw) { HeldDummyView.setYawForTest(yaw); }
 }

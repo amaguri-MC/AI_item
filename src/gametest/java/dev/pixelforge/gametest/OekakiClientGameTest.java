@@ -167,7 +167,7 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(20);
 			context.takeScreenshot("06_hotbar_firstperson");
 			// 持ち方の調整（回転45・反転・1.5倍・右上へ）を手のアイテムに反映 → 一人称で撮る
-			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(45, true, 1.5f, 3f, 3f, true)));
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(45, true, 1.5f, 3f, 3f, 0f, true)));
 			context.waitTicks(20);
 			String pose = server.computeOnServer(s -> {
 				ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem();
@@ -175,7 +175,7 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			});
 			log("held pose: %s", pose);
 			context.takeScreenshot("06b_pose_firstperson");
-			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, true)));
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, 0f, true)));
 			context.waitTicks(10);
 			server.runCommand("execute as @p run item replace entity @s weapon.offhand with minecraft:diamond_sword");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
@@ -292,6 +292,35 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.takeScreenshot("12_armor_back");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
 
+			// 9c) ペット: 鳥っぽい絵（下に塗りなし）と犬っぽい絵（脚あり）を描いて持つ → 実体が出る
+			for (int kind = 0; kind < 2; kind++) {
+				int[] pet = new int[1024];
+				for (int y = 8; y < 20; y++) for (int x = 8; x < 24; x++) pet[y * 32 + x] = kind == 0 ? 0xFF4A90D9 : 0xFFB5651D;
+				pet[12 * 32 + 20] = 0xFF111111;
+				if (kind == 1) for (int y = 20; y < 28; y++) { pet[y * 32 + 10] = 0xFF8B4513; pet[y * 32 + 21] = 0xFF8B4513; }
+				else for (int x = 2; x < 8; x++) { pet[(10 + x / 2) * 32 + x] = 0xFF7FB3E6; pet[(10 + x / 2) * 32 + 31 - x] = 0xFF7FB3E6; }
+				context.waitTicks(110);
+				context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitPet(pet, "")));
+				context.waitTicks(200);
+			}
+			String pets = server.computeOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				StringBuilder b = new StringBuilder();
+				for (int i = 0; i < 36; i++) {
+					ItemStack st = p.getInventory().getItem(i);
+					if (st.has(OekakiComponents.PET_FLY)) b.append(st.getHoverName().getString()).append(" fly=").append(st.get(OekakiComponents.PET_FLY)).append("; ");
+				}
+				int n = 0;
+				for (net.minecraft.world.entity.Entity e : p.level().getEntities((net.minecraft.world.entity.Entity) null, p.getBoundingBox().inflate(16), e -> true))
+					if ("oekaki:drawn_pet".equals(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString())) n++;
+				return b + "petEntities=" + n;
+			});
+			log("pets: %s", pets);
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+			context.waitTicks(30);
+			context.takeScreenshot("11c_pet_front");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+
 			// 9b) 白いアイテムを黒背景で、持ち方パネルを開いて撮る
 			int[] white = new int[32 * 32];
 			for (int i = 6; i < 26; i++) { white[(31 - i) * 32 + i] = 0xFFF0F0F0; white[(31 - i) * 32 + i + 1] = 0xFFC8C8D0; }
@@ -313,7 +342,19 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(5);
 			context.takeScreenshot("12e_held_rotright30");
 			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
-			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, false)));
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldYawForTest(0));
+			context.waitTicks(3);
+			context.takeScreenshot("12f_front_default");
+			for (int k = 0; k < 4; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(6));
+			context.waitTicks(3);
+			context.takeScreenshot("12g_front_right4");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
+			for (int k = 0; k < 4; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(7));
+			context.waitTicks(3);
+			context.takeScreenshot("12h_front_up4");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldYawForTest(30));
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, 0f, false)));
 			context.runOnClient(mc -> mc.gui.setScreen(null));
 
 			// 10) 防具の3D画面（胴に市松、正面と斜め、マネキンあり）と展開図
