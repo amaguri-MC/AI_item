@@ -78,4 +78,11 @@ public final class ShieldBreak {
 		}
 		return false;
 	}
+
+	/** 名前がシャベル・つるはし系なら true（AI が盾割りを返しても付けない）。 */
+	public static boolean isLightName(String name) {
+		if (name == null) return false;
+		for (String w : LIGHT) if (name.contains(w)) return true;
+		return false;
+	}
 }

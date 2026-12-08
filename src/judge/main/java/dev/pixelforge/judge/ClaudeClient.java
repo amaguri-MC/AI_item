@@ -163,7 +163,7 @@ public final class ClaudeClient {
 						String text = extractText(resBody);
 						JudgeResult r = build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights(), tune, counts);
 						if (post != null) r = post.apply(r, text);
-						return r.withShield(ShieldBreak.parse(text)); // 盾割りは返答 JSON から別に読む（MELEE/TOOL 以外は常に false）
+						return r.withShield(ShieldBreak.parse(text) && !ShieldBreak.isLightName(r.spec().name())); // 盾割りは返答 JSON から別に読む（MELEE/TOOL 以外・シャベル/つるはし系は false）
 					} catch (RuntimeException e) {
 						throw new Failure(Kind.FORMAT, "bad response");
 					}
