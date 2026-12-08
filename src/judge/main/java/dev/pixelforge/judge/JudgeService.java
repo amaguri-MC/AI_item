@@ -113,7 +113,7 @@ public final class JudgeService {
 		}
 		byte[] copy = px.clone();
 		start(p, creative, payload.hint(),
-			() -> client.judgeAsync(copy, payload.hint() == null ? "" : payload.hint()),
+			() -> client.judgeAsync(copy, payload.hint() == null ? "" : payload.hint(), config.tuneOf(p.getUUID())),
 			(res, author) -> DrawnItemFactory.create(res.spec(), Drawing.of(copy), author));
 	}
 
@@ -127,7 +127,7 @@ public final class JudgeService {
 		for (int i = 0; i < src.length; i++) // アルファは 0 か 255 に丸める（透明は 0）
 			argb[i] = (src[i] >>> 24) >= 128 ? (src[i] | 0xFF000000) : 0;
 		start(p, true, payload.hint(),
-			() -> client.judgeAsyncRgb(argb, payload.hint() == null ? "" : payload.hint()),
+			() -> client.judgeAsyncRgb(argb, payload.hint() == null ? "" : payload.hint(), config.tuneOf(p.getUUID())),
 			(res, author) -> DrawnItemFactory.createRgb(res.spec(), argb, author));
 	}
 
@@ -161,7 +161,7 @@ public final class JudgeService {
 		}
 		ArmorSkin skin = ArmorSkin.decode(slots[payload.slot()], pal.clone(), idx.clone());
 		start(p, creative, payload.hint(),
-			() -> client.judgeArmorAsync(skin, payload.hint() == null ? "" : payload.hint()),
+			() -> client.judgeArmorAsync(skin, payload.hint() == null ? "" : payload.hint(), config.tuneOf(p.getUUID())),
 			(res, author) -> DrawnItemFactory.createArmor(res.spec(), skin, author), true);
 	}
 
@@ -182,7 +182,7 @@ public final class JudgeService {
 			if (dye < 0 || ((mask >> dye) & 1) == 0) { fail(p, "まだ使えない色が入っているよ"); return; }
 		}
 		start(p, creative, payload.hint(),
-			() -> client.judgePetAsync(argb, payload.hint() == null ? "" : payload.hint()),
+			() -> client.judgePetAsync(argb, payload.hint() == null ? "" : payload.hint(), config.tuneOf(p.getUUID())),
 			(res, author) -> DrawnItemFactory.createPet(res.spec(), argb, res.fly(), author), true);
 	}
 
@@ -275,6 +275,8 @@ public final class JudgeService {
 			String detail = r.fallback() ? "ローカル判定"
 				: r.scores() == null ? "AIの総合点のみ"
 				: "形 " + r.scores().form() + "・彩色 " + r.scores().coloring() + "・書き込み " + r.scores().detail();
+			int tuned = config.tuneOf(id);
+			if (tuned > 0) detail += "・補正 +" + tuned; // 補正の内訳は debug の本人にだけ
 			p.sendSystemMessage(Component.literal(detail + " → " + spec.quality() + "（" + rank + "）"));
 		}
 	}
@@ -362,6 +364,7 @@ public final class JudgeService {
 			return;
 		}
 		if (!checkBusy(p)) return;
+		final int tune = config.tuneOf(p.getUUID());
 		ItemStack snap = source.copy();
 		ArmorSkin skin = snap.get(OekakiComponents.ARMOR_SKIN);
 		int[] rgb = snap.get(OekakiComponents.DRAWING_RGB);
@@ -369,17 +372,17 @@ public final class JudgeService {
 		Judge judge;
 		Maker maker;
 		if (skin != null) {
-			judge = () -> client.judgeArmorAsync(skin, "");
+			judge = () -> client.judgeArmorAsync(skin, "", tune);
 			maker = (res, author) -> DrawnItemFactory.createArmor(res.spec(), skin, author);
 		} else if (petFly != null && rgb != null) {
-			judge = () -> client.judgePetAsync(rgb, "");
+			judge = () -> client.judgePetAsync(rgb, "", tune);
 			maker = (res, author) -> DrawnItemFactory.createPet(res.spec(), rgb, res.fly(), author);
 		} else if (rgb != null) {
-			judge = () -> client.judgeAsyncRgb(rgb, "");
+			judge = () -> client.judgeAsyncRgb(rgb, "", tune);
 			maker = (res, author) -> DrawnItemFactory.createRgb(res.spec(), rgb, author);
 		} else {
 			byte[] px = snap.get(OekakiComponents.DRAWING);
-			judge = () -> client.judgeAsync(px, "");
+			judge = () -> client.judgeAsync(px, "", tune);
 			maker = (res, author) -> DrawnItemFactory.create(res.spec(), Drawing.of(px), author);
 		}
 		startRework(p, source, snap, judge, maker, onSuccess, false);
@@ -403,6 +406,7 @@ public final class JudgeService {
 			return;
 		}
 		if (!checkBusy(p)) return;
+		final int tune = config.tuneOf(p.getUUID());
 		ItemStack snap = source.copy();
 		int[] rgb = snap.get(OekakiComponents.DRAWING_RGB);
 		if (rgb == null) rgb = Drawing.of(snap.get(OekakiComponents.DRAWING)).toArgb();
@@ -410,10 +414,10 @@ public final class JudgeService {
 		Judge judge;
 		Maker maker;
 		if (snap.get(OekakiComponents.PET_FLY) != null) { // ペット → アイテム
-			judge = () -> client.judgeAsyncRgb(argb, "");
+			judge = () -> client.judgeAsyncRgb(argb, "", tune);
 			maker = (res, author) -> DrawnItemFactory.createRgb(res.spec(), argb, author);
 		} else { // アイテム → ペット
-			judge = () -> client.judgePetAsync(argb, "");
+			judge = () -> client.judgePetAsync(argb, "", tune);
 			maker = (res, author) -> DrawnItemFactory.createPet(res.spec(), argb, res.fly(), author);
 		}
 		startRework(p, source, snap, judge, maker, onSuccess, true);

@@ -17,6 +17,46 @@ public final class JsonLite {
 		return v;
 	}
 
+	/** Map / List / String / Number / Boolean / null を JSON 文字列にする（最上位の Map は 1 キー 1 行）。 */
+	public static String write(Object o) {
+		StringBuilder b = new StringBuilder();
+		if (o instanceof Map<?, ?> m) {
+			b.append("{\n");
+			int i = 0;
+			for (Map.Entry<?, ?> e : m.entrySet()) {
+				b.append("  ").append(quote(String.valueOf(e.getKey()))).append(": ");
+				writeValue(b, e.getValue());
+				b.append(++i < m.size() ? ",\n" : "\n");
+			}
+			return b.append("}\n").toString();
+		}
+		writeValue(b, o);
+		return b.toString();
+	}
+
+	private static void writeValue(StringBuilder b, Object v) {
+		if (v == null) b.append("null");
+		else if (v instanceof String s) b.append(quote(s));
+		else if (v instanceof Boolean x) b.append(x);
+		else if (v instanceof Number n) {
+			double d = n.doubleValue();
+			if (d == Math.rint(d) && Math.abs(d) < 1e15) b.append((long) d); else b.append(d);
+		} else if (v instanceof Map<?, ?> m) {
+			b.append('{');
+			int i = 0;
+			for (Map.Entry<?, ?> e : m.entrySet()) {
+				if (i++ > 0) b.append(", ");
+				b.append(quote(String.valueOf(e.getKey()))).append(": ");
+				writeValue(b, e.getValue());
+			}
+			b.append('}');
+		} else if (v instanceof List<?> l) {
+			b.append('[');
+			for (int i = 0; i < l.size(); i++) { if (i > 0) b.append(", "); writeValue(b, l.get(i)); }
+			b.append(']');
+		} else b.append(quote(String.valueOf(v)));
+	}
+
 	public static String quote(String s) {
 		StringBuilder b = new StringBuilder(s.length() + 2).append('"');
 		for (int i = 0; i < s.length(); i++) {

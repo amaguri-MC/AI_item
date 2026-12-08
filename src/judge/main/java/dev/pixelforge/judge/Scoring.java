@@ -26,6 +26,11 @@ public final class Scoring {
 		return (int) Math.max(0, Math.min(100, Math.floor(v + 0.5)));
 	}
 
+	/** 合計点に補正を足す（補正は 0..40 に丸め、合計は 100 で頭打ち）。 */
+	public static int tuned(int quality, int tune) {
+		return Math.max(0, Math.min(100, quality + Math.max(0, Math.min(40, tune))));
+	}
+
 	private static int clamp(int v) { return Math.max(0, Math.min(100, v)); }
 
 	/** 返答テキストの最初の { … } から scores を読む。3項目そろっていなければ null。 */

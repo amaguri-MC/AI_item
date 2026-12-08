@@ -5,8 +5,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /** config/oekaki.json。apiKey は絶対にログへ出さない。MC非依存。 */
 public final class JudgeConfig {
@@ -25,6 +27,8 @@ public final class JudgeConfig {
 	private volatile int[] thresholds = DEFAULT_THRESHOLDS.clone();
 	/** 読み込み中に古い既定値を新しい既定へ置き換えたら true（読み終わったら書き戻す）。 */
 	private boolean needsSave;
+	/** 隠しの評価補正（UUID → 点 1..40）。0 は持たない。 */
+	private final Map<UUID, Integer> tune = new LinkedHashMap<>();
 
 	public JudgeConfig(Path file) { this.file = file; }
 
@@ -35,6 +39,7 @@ public final class JudgeConfig {
 			Object o = JsonLite.parse(Files.readString(file, StandardCharsets.UTF_8));
 			if (!(o instanceof Map<?, ?> m)) return;
 			loadScoring(m);
+			loadTune(m);
 			apiKey = m.get("apiKey") instanceof String s ? s.strip() : "";
 			model = m.get("model") instanceof String s && !s.isBlank() ? s.strip() : DEFAULT_MODEL;
 			budget = m.get("budget") instanceof Number n ? Math.max(1, Math.min(30, n.intValue())) : DEFAULT_BUDGET;
@@ -66,6 +71,19 @@ public final class JudgeConfig {
 		if (migrated) needsSave = true;
 	}
 
+	private void loadTune(Map<?, ?> m) {
+		tune.clear();
+		if (!(m.get("tune") instanceof Map<?, ?> t)) return;
+		for (Map.Entry<?, ?> e : t.entrySet()) {
+			try {
+				int v = e.getValue() instanceof Number n ? Math.max(0, Math.min(40, n.intValue())) : 0;
+				if (v > 0) tune.put(UUID.fromString(String.valueOf(e.getKey())), v);
+			} catch (IllegalArgumentException ex) {
+				// 読めない行は捨てる
+			}
+		}
+	}
+
 	private static double num(Object o) { return o instanceof Number n ? n.doubleValue() : Double.NaN; }
 	/** 旧既定の rankThresholds の行だけを書き換える（他の値・知らないキーは書いたまま残す）。 */
 	private void migrateThresholdsInFile() {
@@ -81,19 +99,52 @@ public final class JudgeConfig {
 
 	private static void warn(String msg) { System.err.println("[oekaki] config/oekaki.json: " + msg); }
 
+	/** 保存。既にあるファイルの知らないキーや値はそのまま残し、知っているキーだけ書き換える。 */
 	public synchronized void save() {
 		try {
 			if (file.getParent() != null) Files.createDirectories(file.getParent());
-			String json = "{\n  \"apiKey\": " + JsonLite.quote(apiKey) + ",\n  \"model\": " + JsonLite.quote(model)
-				+ ",\n  \"budget\": " + budget + ",\n  \"timeoutSec\": " + timeoutSec
-				+ ",\n  \"weights\": {\"form\": " + weights.form() + ", \"coloring\": " + weights.coloring() + ", \"detail\": " + weights.detail() + "}"
-				+ ",\n  \"rankThresholds\": [" + thresholds[0] + ", " + thresholds[1] + ", " + thresholds[2] + ", " + thresholds[3] + "]\n}\n";
-			Files.writeString(file, json, StandardCharsets.UTF_8);
+			Map<String, Object> out = new LinkedHashMap<>();
+			if (Files.exists(file)) {
+				try {
+					if (JsonLite.parse(Files.readString(file, StandardCharsets.UTF_8)) instanceof Map<?, ?> old) {
+						for (Map.Entry<?, ?> e : old.entrySet()) out.put(String.valueOf(e.getKey()), e.getValue());
+					}
+				} catch (RuntimeException e) {
+					// 壊れていたら作り直す
+				}
+			}
+			out.put("apiKey", apiKey);
+			out.put("model", model);
+			out.put("budget", budget);
+			out.put("timeoutSec", timeoutSec);
+			Map<String, Object> w = new LinkedHashMap<>();
+			w.put("form", weights.form()); w.put("coloring", weights.coloring()); w.put("detail", weights.detail());
+			out.put("weights", w);
+			out.put("rankThresholds", List.of(thresholds[0], thresholds[1], thresholds[2], thresholds[3]));
+			if (tune.isEmpty()) out.remove("tune");
+			else {
+				Map<String, Object> t = new LinkedHashMap<>();
+				for (Map.Entry<UUID, Integer> e : tune.entrySet()) t.put(e.getKey().toString(), e.getValue());
+				out.put("tune", t);
+			}
+			Files.writeString(file, JsonLite.write(out), StandardCharsets.UTF_8);
 		} catch (IOException e) {
 			// 書けない環境でも起動は続ける（設定はメモリ上の値で動く）
 			System.err.println("[oekaki] config/oekaki.json に書けませんでした: " + e.getClass().getSimpleName());
 		}
 	}
+
+	/** そのプレイヤーの評価補正（0..40、無ければ 0）。 */
+	public synchronized int tuneOf(UUID id) { return tune.getOrDefault(id, 0); }
+
+	/** 補正を設定する（0..40 に丸め、0 で解除）。保存する。 */
+	public synchronized void setTune(UUID id, int points) {
+		int v = Math.max(0, Math.min(40, points));
+		if (v == 0) tune.remove(id); else tune.put(id, v);
+		save();
+	}
+
+	public synchronized Map<UUID, Integer> tuneAll() { return new LinkedHashMap<>(tune); }
 
 	/** 設定ファイルのキー、無ければ環境変数 ANTHROPIC_API_KEY。無ければ空文字。 */
 	public String effectiveKey() {

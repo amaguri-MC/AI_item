@@ -138,13 +138,15 @@ public final class PetJudge {
 		"うすずみの", "あおみどりの", "むらさきの", "あおい", "ちゃいろの", "みどりの", "あかい", "くろい"};
 
 	/** AI が使えない時のペット判定。quality は LocalJudge の推定（最高 75）。 */
-	public static ClaudeClient.JudgeResult local(Drawing d, long seed) {
+	public static ClaudeClient.JudgeResult local(Drawing d, long seed) { return local(d, seed, 0); }
+
+	public static ClaudeClient.JudgeResult local(Drawing d, long seed, int tune) {
 		int[] counts = counts(d);
 		int dom = 0;
 		for (int i = 0; i < 16; i++) if (counts[i] > counts[dom]) dom = i;
 		boolean fly = looksFlying(d);
 		EffectType buff = roleBuff(counts);
-		int quality = d.paintedCount() == 0 ? 0 : LocalJudge.estimateQuality(d);
+		int quality = Scoring.tuned(d.paintedCount() == 0 ? 0 : LocalJudge.estimateQuality(d), tune);
 		Random rnd = new Random(seed * 0x9E3779B97F4A7C15L + d.hashCode());
 		String[] flyWords = {"おばけ", "ふわふわ", "とりさん", "ちびフェアリー"}, walkWords = {"どうぶつ", "ころころ", "ちびっこ", "あるきんぼ"};
 		String noun = (fly ? flyWords : walkWords)[rnd.nextInt(4)];

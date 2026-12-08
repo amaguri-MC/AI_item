@@ -153,6 +153,26 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			});
 			log("second convert (expect still PET): %s", conv2);
 
+			// 4d) 隠し補正: +40 を付けて同じ剣を鑑定 → ランクが上がる（最初の剣と比べる）。用紙を足してから
+			String pname = server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getName().getString());
+			server.runCommand("oekaki tune " + pname + " 40");
+			server.runCommand("execute as @p run give @s oekaki:magic_paper 1");
+			context.waitTicks(110);
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(sw, "炎の剣")));
+			context.waitTicks(200);
+			String boosted = server.computeOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				StringBuilder b = new StringBuilder();
+				for (int i = 0; i < 36; i++) {
+					ItemStack st = p.getInventory().getItem(i);
+					if (st.has(OekakiComponents.SPEC) && st.get(OekakiComponents.SPEC).kind() == ItemKind.MELEE)
+						b.append(st.get(OekakiComponents.SPEC).rank()).append(" dmg=").append(st.get(OekakiComponents.SPEC).damage()).append(" eff=").append(st.get(OekakiComponents.SPEC).effects().size()).append("; ");
+				}
+				return b.toString();
+			});
+			log("boost +40 (sword ranks in inventory, boosted one last): %s", boosted);
+			server.runCommand("oekaki tune " + pname + " 0");
+
 			// 5) 使っていない色（青）を混ぜた絵は拒否
 			Drawing bad = sword(); bad.set(0, 0, Palette.BLUE);
 			byte[] bb = bad.toBytes();
@@ -244,8 +264,8 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 				ItemStack swordStack = DrawnItemFactory.create(ss, sword(), "テスト");
 				DrawnItemFactory.setShieldBreak(swordStack, false);
 				var hw = hammer.get(net.minecraft.core.component.DataComponents.WEAPON);
-				var sw = swordStack.get(net.minecraft.core.component.DataComponents.WEAPON);
-				return "hammer=" + (hw == null ? "null" : hw.disableBlockingForSeconds()) + " sword=" + (sw == null ? "null" : sw.disableBlockingForSeconds())
+				var swW = swordStack.get(net.minecraft.core.component.DataComponents.WEAPON);
+				return "hammer=" + (hw == null ? "null" : hw.disableBlockingForSeconds()) + " sword=" + (swW == null ? "null" : swW.disableBlockingForSeconds())
 					+ " flag=" + hammer.get(OekakiComponents.SHIELD_BREAK);
 			});
 			log("shield break: %s", sb);

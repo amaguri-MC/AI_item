@@ -88,29 +88,36 @@ public final class ClaudeClient {
 	}
 
 	/** 決して例外で終わらない Future を返す（失敗はローカル判定になる）。ブロックしない。 */
-	public CompletableFuture<JudgeResult> judgeAsync(byte[] pixels, String hint) {
+	public CompletableFuture<JudgeResult> judgeAsync(byte[] pixels, String hint) { return judgeAsync(pixels, hint, 0); }
+
+	/** tune = 合計点に足す補正（0..40、AI でもローカル判定でも合計点の後に足して 100 で頭打ち）。 */
+	public CompletableFuture<JudgeResult> judgeAsync(byte[] pixels, String hint, int tune) {
 		Drawing drawing = Drawing.of(pixels);
-		return run(drawing, PngEncoder.fromDrawing(drawing.toBytes(), Drawing.SIZE, SCALE), hint);
+		return run(drawing, PngEncoder.fromDrawing(drawing.toBytes(), Drawing.SIZE, SCALE), hint, tune);
 	}
 
 	/** 色無制限モード: 実際の色の PNG を Claude に送る。ローカル判定は染料版の絵で行う。 */
-	public CompletableFuture<JudgeResult> judgeAsyncRgb(int[] argb, String hint) {
+	public CompletableFuture<JudgeResult> judgeAsyncRgb(int[] argb, String hint) { return judgeAsyncRgb(argb, hint, 0); }
+
+	public CompletableFuture<JudgeResult> judgeAsyncRgb(int[] argb, String hint, int tune) {
 		int[] a = new int[Drawing.SIZE * Drawing.SIZE];
 		System.arraycopy(argb, 0, a, 0, Math.min(argb.length, a.length));
-		return run(Drawing.fromArgb(a), PngEncoder.fromArgb(a, Drawing.SIZE, SCALE), hint);
+		return run(Drawing.fromArgb(a), PngEncoder.fromArgb(a, Drawing.SIZE, SCALE), hint, tune);
 	}
 
 	/** 防具: 展開図の PNG を送る。返答は kind=ARMOR・damage 0 に直す。 */
-	public CompletableFuture<JudgeResult> judgeArmorAsync(ArmorSkin skin, String hint) {
+	public CompletableFuture<JudgeResult> judgeArmorAsync(ArmorSkin skin, String hint) { return judgeArmorAsync(skin, hint, 0); }
+
+	public CompletableFuture<JudgeResult> judgeArmorAsync(ArmorSkin skin, String hint, int tune) {
 		long seed = skin.hashCode();
 		return run(() -> new JudgeResult(Balance.clamp(LocalJudge.judgeArmor(skin, seed)), true), PngEncoder.fromArmor(skin, ARMOR_SCALE), hint,
-			MODE_ARMOR, skin.slot(), spec -> withKind(spec, ItemKind.ARMOR, 0), null);
+			MODE_ARMOR, skin.slot(), spec -> withKind(spec, ItemKind.ARMOR, 0), null, tune, armorCounts(skin));
 	}
 
-	private CompletableFuture<JudgeResult> run(Drawing drawing, byte[] png, String hint) {
+	private CompletableFuture<JudgeResult> run(Drawing drawing, byte[] png, String hint, int tune) {
 		long seed = Arrays.hashCode(drawing.toBytes());
 		return run(() -> ShieldBreak.local(new JudgeResult(Balance.clamp(LocalJudge.judge(drawing, seed)), true), drawing), png, hint, MODE_ITEM, null,
-			spec -> spec.kind() == ItemKind.ARMOR || spec.kind() == ItemKind.PET ? withKind(spec, ItemKind.CHARM, spec.damage()) : spec, null); // 通常の絵に ARMOR/PET は無い
+			spec -> spec.kind() == ItemKind.ARMOR || spec.kind() == ItemKind.PET ? withKind(spec, ItemKind.CHARM, spec.damage()) : spec, null, tune, PetJudge.counts(drawing)); // 通常の絵に ARMOR/PET は無い
 	}
 
 	/** kind と damage を差し替えた仕様。 */
@@ -119,22 +126,27 @@ public final class ClaudeClient {
 	}
 
 	/** ペット: 実際の色の PNG を送る。返答は kind=PET・role に合わせた効果・power=1 に整える。ローカル判定は judge 側で行う。 */
-	public CompletableFuture<JudgeResult> judgePetAsync(int[] argb, String hint) {
+	public CompletableFuture<JudgeResult> judgePetAsync(int[] argb, String hint) { return judgePetAsync(argb, hint, 0); }
+
+	public CompletableFuture<JudgeResult> judgePetAsync(int[] argb, String hint, int tune) {
 		int[] a = new int[Drawing.SIZE * Drawing.SIZE];
 		System.arraycopy(argb, 0, a, 0, Math.min(argb.length, a.length));
 		Drawing d = Drawing.fromArgb(a);
 		long seed = Arrays.hashCode(d.toBytes());
-		return run(() -> PetJudge.local(d, seed), PngEncoder.fromArgb(a, Drawing.SIZE, SCALE), hint, MODE_PET, null,
-			spec -> withKind(spec, ItemKind.PET, 0), (res, text) -> PetJudge.fix(res, text, PetJudge.counts(d)));
+		return run(() -> PetJudge.local(d, seed, tune), PngEncoder.fromArgb(a, Drawing.SIZE, SCALE), hint, MODE_PET, null,
+			spec -> withKind(spec, ItemKind.PET, 0), (res, text) -> PetJudge.fix(res, text, PetJudge.counts(d)), tune, PetJudge.counts(d));
 	}
 
 	static final int MODE_ITEM = 0, MODE_ARMOR = 1, MODE_PET = 2;
 
 	private CompletableFuture<JudgeResult> run(java.util.function.Supplier<JudgeResult> localJudge, byte[] png, String hint, int mode,
 											   dev.pixelforge.core.ArmorSlot armorSlot, java.util.function.UnaryOperator<ItemSpec> fix,
-											   java.util.function.BiFunction<JudgeResult, String, JudgeResult> post) {
+											   java.util.function.BiFunction<JudgeResult, String, JudgeResult> post, int tune, int[] counts) {
+		java.util.function.Supplier<JudgeResult> rawLocal = localJudge;
+		// ペットのローカル判定は PetJudge.local が補正込みで作る。他は合計点に補正を足してから丸め直す
+		final java.util.function.Supplier<JudgeResult> local = mode == MODE_PET ? rawLocal : () -> tuneLocal(rawLocal.get(), tune, counts);
 		String key = config.effectiveKey();
-		if (key.isEmpty()) return CompletableFuture.completedFuture(localJudge.get().withFail(Kind.NO_KEY));
+		if (key.isEmpty()) return CompletableFuture.completedFuture(local.get().withFail(Kind.NO_KEY));
 		try {
 			int timeoutSec = config.timeoutSec();
 			String body = buildRequestBody(config.model(), png, hint, armorSlot, mode == MODE_PET);
@@ -149,16 +161,16 @@ public final class ClaudeClient {
 				.thenApply(resBody -> {
 					try {
 						String text = extractText(resBody);
-						JudgeResult r = build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights());
+						JudgeResult r = build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights(), tune, counts);
 						if (post != null) r = post.apply(r, text);
 						return r.withShield(ShieldBreak.parse(text)); // 盾割りは返答 JSON から別に読む（MELEE/TOOL 以外は常に false）
 					} catch (RuntimeException e) {
 						throw new Failure(Kind.FORMAT, "bad response");
 					}
 				})
-				.exceptionally(e -> localJudge.get().withFail(classify(e)));
+				.exceptionally(e -> local.get().withFail(classify(e)));
 		} catch (RuntimeException e) {
-			return CompletableFuture.completedFuture(localJudge.get().withFail(Kind.NETWORK));
+			return CompletableFuture.completedFuture(local.get().withFail(Kind.NETWORK));
 		}
 	}
 
@@ -187,12 +199,26 @@ public final class ClaudeClient {
 	}
 
 	/** scores があれば重み付き平均で quality を決め（返答の quality より優先）、ランクで丸める。 */
-	static JudgeResult build(ItemSpec spec, Scoring.Scores scores, Scoring.Weights weights) {
-		if (scores != null) {
-			spec = new ItemSpec(spec.kind(), spec.name(), spec.description(), spec.damage(), spec.attackSpeed(), spec.durability(),
-				spec.cooldownTicks(), spec.effects(), Scoring.quality(scores, weights));
-		}
+	static JudgeResult build(ItemSpec spec, Scoring.Scores scores, Scoring.Weights weights, int tune, int[] counts) {
+		int base = scores != null ? Scoring.quality(scores, weights) : spec.quality();
+		spec = Boost.uplift(spec, Rank.of(base), Rank.of(Scoring.tuned(base, tune)), Scoring.tuned(base, tune), counts); // 補正でランクが上がったら中身も引き上げる
 		return new JudgeResult(Balance.clamp(spec), false, scores);
+	}
+
+	/** 防具の絵の色を染料色ごとに数える（補正で効果を足す時の参考）。 */
+	static int[] armorCounts(ArmorSkin skin) {
+		int[] c = new int[16];
+		for (int px : skin.argb()) if ((px >>> 24) >= 128) c[dev.pixelforge.core.Palette.nearest(px & 0xFFFFFF)]++;
+		return c;
+	}
+
+	/** ローカル判定の結果に補正を足す（補正が 0 なら何もしない）。 */
+	static JudgeResult tuneLocal(JudgeResult r, int tune, int[] counts) {
+		if (tune <= 0) return r;
+		ItemSpec s = r.spec();
+		int q = Scoring.tuned(s.quality(), tune);
+		ItemSpec t = Balance.clamp(Boost.uplift(s, Rank.of(s.quality()), Rank.of(q), q, counts));
+		return new JudgeResult(t, r.fallback(), r.scores(), r.fly(), r.failKind(), r.shieldBreak());
 	}
 
 	/** Messages API の返答から text ブロックを連結して取り出す。 */

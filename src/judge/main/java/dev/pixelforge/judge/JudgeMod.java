@@ -1,5 +1,6 @@
 package dev.pixelforge.judge;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.pixelforge.common.OekakiPayloads.SetHeldPose;
 import dev.pixelforge.common.OekakiPayloads.SubmitArmor;
@@ -73,6 +74,30 @@ public final class JudgeMod implements ModInitializer {
 					JudgeService.convertHeld(ctx.getSource().getPlayerOrException());
 					return 1;
 				}))
+				.then(Commands.literal("tune").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)) // 隠しコマンド: 返事は本人だけ
+					.then(Commands.literal("list").executes(ctx -> {
+						var all = cfg.tuneAll();
+						if (all.isEmpty()) { reply(ctx.getSource(), Component.translatable("oekaki.judge.command.tune.none")); return 1; }
+						var server = ctx.getSource().getServer();
+						for (var e : all.entrySet()) {
+							String name = server.services().nameToIdCache().get(e.getKey()).map(n -> n.name()).orElse(e.getKey().toString());
+							reply(ctx.getSource(), Component.literal(name + " +" + e.getValue()));
+						}
+						return 1;
+					}))
+					.then(Commands.argument("player", StringArgumentType.string()).then(Commands.argument("points", IntegerArgumentType.integer(0, 40)).executes(ctx -> {
+						var server = ctx.getSource().getServer();
+						String name = StringArgumentType.getString(ctx, "player");
+						int pts = IntegerArgumentType.getInteger(ctx, "points");
+						java.util.UUID id = null;
+						var online = server.getPlayerList().getPlayerByName(name);
+						if (online != null) id = online.getUUID();
+						else id = server.services().nameToIdCache().get(name).map(n -> n.id()).orElse(null);
+						if (id == null) { ctx.getSource().sendFailure(Component.translatable("oekaki.judge.command.tune.unknown")); return 0; }
+						cfg.setTune(id, pts);
+						reply(ctx.getSource(), Component.translatable("oekaki.judge.command.tune.set", name, pts));
+						return 1;
+					}))))
 				.then(Commands.literal("reload").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(ctx -> {
 					cfg.load();
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.reloaded"));

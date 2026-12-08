@@ -91,12 +91,52 @@ public class JudgeTest {
 		for (int y = 9; y < 28; y++) { pick.set(14, y, Palette.BROWN); pick.set(15, y, Palette.BROWN); }
 		for (int y = 4; y < 28; y++) { thin.set(15, y, Palette.GRAY); thin.set(16, y, Palette.GRAY); }
 		check(ShieldBreak.isHeavy(ItemKind.TOOL, "ふつうの道具", hammer), "shield: TOOL with chunky head -> true");
+		Drawing shovel = new Drawing(), axe = new Drawing(), tee = new Drawing();
+		for (int y = 4; y < 9; y++) for (int x = 12; x < 18; x++) shovel.set(x, y, Palette.GRAY); // 6x5 の刃
+		for (int y = 9; y < 28; y++) shovel.set(15, y, Palette.BROWN); // 1px の柄
+		for (int y = 6; y < 12; y++) for (int x = 10; x < 16; x++) axe.set(x, y, Palette.GRAY); // 片刃（柄の左へ張り出す）
+		for (int y = 12; y < 28; y++) { axe.set(15, y, Palette.BROWN); axe.set(16, y, Palette.BROWN); }
+		for (int y = 6; y < 12; y++) axe.set(16, y, Palette.BROWN);
+		for (int y = 6; y < 11; y++) for (int x = 8; x < 24; x++) tee.set(x, y, Palette.GRAY); // T 字
+		for (int y = 11; y < 28; y++) { tee.set(15, y, Palette.BROWN); tee.set(16, y, Palette.BROWN); }
+		check(!ShieldBreak.isHeavy(ItemKind.TOOL, "ふつうの道具", shovel) && !ShieldBreak.isHeavy(ItemKind.TOOL, "シャベル", shovel), "shield: shovel shape -> false");
+		check(ShieldBreak.isHeavy(ItemKind.TOOL, "ふつうの道具", axe), "shield: one-sided axe blade -> true");
+		check(ShieldBreak.isHeavy(ItemKind.TOOL, "ふつうの道具", tee), "shield: T head -> true");
+		check(!ShieldBreak.isHeavy(ItemKind.TOOL, "つるはし", hammer) && !ShieldBreak.isHeavy(ItemKind.TOOL, "ツルハシ", tee) && !ShieldBreak.isHeavy(ItemKind.TOOL, "スコップ", hammer), "shield: shovel/pickaxe names always false");
 		check(!ShieldBreak.isHeavy(ItemKind.TOOL, "つるはし", pick), "shield: pickaxe arc -> false");
 		check(!ShieldBreak.isHeavy(ItemKind.MELEE, "鉄の剣", thin), "shield: sword -> false");
 		check(ShieldBreak.isHeavy(ItemKind.MELEE, "炎の大剣", thin) && ShieldBreak.isHeavy(ItemKind.MELEE, "岩のハンマー", thin)
 			&& ShieldBreak.isHeavy(ItemKind.TOOL, "氷の斧", thin) && ShieldBreak.isHeavy(ItemKind.MELEE, "こん棒", thin), "shield: name words");
 		check(!ShieldBreak.isHeavy(ItemKind.CHARM, "斧のお守り", hammer) && !ShieldBreak.isHeavy(ItemKind.FOOD, "ハンマー", hammer), "shield: non MELEE/TOOL -> false");
 		check(!new ClaudeClient.JudgeResult(new ItemSpec(ItemKind.CHARM, "おまもり", "x", 0, 1, 1, 100, List.of(), 30), false).withShield(true).shieldBreak(), "withShield ignores non MELEE/TOOL");
+
+		// --- 評価の補正（tune）---
+		check(Scoring.tuned(50, 20) == 70 && Scoring.tuned(50, 0) == 50, "tune: adds");
+		check(Scoring.tuned(95, 40) == 100 && Scoring.tuned(70, 100) == 100 && Scoring.tuned(0, 100) == 40, "tune: caps at 100, tune itself limited to 40");
+		check(Scoring.tuned(50, -5) == 50, "tune: negative ignored");
+		Path tp = out.resolve("cfg3/oekaki.json");
+		Files.createDirectories(tp.getParent());
+		Files.writeString(tp, "{\"apiKey\":\"sk-keep\",\"model\":\"m-x\",\"timeoutSec\":7,\"weights\":{\"form\":2,\"coloring\":1,\"detail\":1},\"rankThresholds\":[10,30,50,80],\"someFutureKey\":{\"a\":[1,2,{\"b\":null}]},\"note\":\"日本語\"}");
+		JudgeConfig c3 = new JudgeConfig(tp);
+		c3.load();
+		java.util.UUID u1 = java.util.UUID.randomUUID(), u2 = java.util.UUID.randomUUID();
+		c3.setTune(u1, 20);
+		c3.setTune(u2, 99);
+		check(c3.tuneOf(u1) == 20 && c3.tuneOf(u2) == 40 && c3.tuneOf(java.util.UUID.randomUUID()) == 0, "tune: set / limit 40 / default 0");
+		JudgeConfig c3b = new JudgeConfig(tp);
+		c3b.load();
+		check(c3b.tuneOf(u1) == 20 && c3b.tuneOf(u2) == 40 && c3b.effectiveKey().equals("sk-keep") && c3b.model().equals("m-x") && c3b.timeoutSec() == 7
+			&& c3b.weights().form() == 2 && Arrays.equals(c3b.thresholds(), new int[] {10, 30, 50, 80}), "tune: reload keeps tune and other values");
+		String raw = Files.readString(tp);
+		check(raw.contains("someFutureKey") && raw.contains("\"b\": null") && raw.contains("日本語"), "tune: unknown keys survive save");
+		c3.setTune(u1, 0);
+		JudgeConfig c3c = new JudgeConfig(tp);
+		c3c.load();
+		check(c3c.tuneOf(u1) == 0 && c3c.tuneOf(u2) == 40 && !Files.readString(tp).contains(u1.toString()), "tune: 0 releases");
+		c3.setTune(u2, 0);
+		check(!Files.readString(tp).contains("\"tune\"") && Files.readString(tp).contains("sk-keep"), "tune: empty tune removed, others kept");
+		c3.setApiKey("sk-new");
+		check(Files.readString(tp).contains("someFutureKey") && c3.tuneAll().isEmpty(), "setApiKey keeps unknown keys");
 
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
@@ -199,6 +239,32 @@ public class JudgeTest {
 		check(s2.spec().quality() == 50, "scores: rgb path");
 		var s3 = cl.judgeArmorAsync(skin, "").get();
 		check(s3.spec().quality() == 50 && s3.spec().kind() == ItemKind.ARMOR, "scores: armor path");
+		Rank.setThresholds(15, 35, 60, 82);
+		// ランクが上がると中身も引き上げる（scores 62/48/40 = 50 = B、+20 で 70 = A。mock は MELEE damage 3 / 効果なし）
+		var tb = cl.judgeAsync(px, "", 0).get();
+		var t1 = cl.judgeAsync(px, "", 20).get();
+		check(tb.spec().rank() == Rank.B && tb.spec().damage() == 3 && tb.spec().effects().isEmpty(), "uplift: base B damage 3, no effects");
+		check(t1.spec().rank() == Rank.A && t1.spec().damage() == 3 + (Rank.A.damageCap() - Rank.B.damageCap()) && t1.spec().effects().size() == 1
+			&& t1.spec().effects().get(0).power() == 1, "uplift: A -> damage +2, one effect added (" + t1.spec().damage() + " " + t1.spec().effects() + ")");
+		var t5 = cl.judgeAsync(px, "", 5).get();
+		check(t5.spec().rank() == Rank.B && t5.spec().damage() == 3 && t5.spec().effects().isEmpty(), "uplift: rank unchanged -> no change");
+		var ta = cl.judgeArmorAsync(skin, "", 20).get();
+		check(ta.spec().rank() == Rank.A && ta.spec().kind() == ItemKind.ARMOR && ta.spec().damage() == 0 && ta.spec().effects().size() == 1, "uplift: armor gets an effect, damage stays 0");
+		// Boost 単体
+		ItemSpec mid = new ItemSpec(ItemKind.MELEE, "てすとの剣", "x", 5, 1.5, 100, 0, List.of(new Effect(EffectType.FIRE, 1), new Effect(EffectType.POISON, 2)), 50);
+		int[] yellow = new int[16]; yellow[Palette.YELLOW] = 100;
+		ItemSpec up = Boost.uplift(mid, Rank.B, Rank.S, 95, yellow);
+		check(up.damage() == Math.min(Rank.S.damageCap(), 5 + Rank.S.damageCap() - Rank.B.damageCap()) && up.effects().size() == 3
+			&& up.effects().get(0).power() == 2 && up.effects().get(1).power() == 3 && up.effects().get(2).type() == EffectType.LIGHTNING && up.quality() == 95, "Boost: damage, power +1 (max 3), new effect from color");
+		ItemSpec up2 = Boost.uplift(new ItemSpec(ItemKind.MELEE, "てすとの剣", "x", 10, 1.5, 100, 0, List.of(new Effect(EffectType.LIGHTNING, 2)), 50), Rank.B, Rank.A, 70, yellow);
+		check(up2.damage() == Rank.A.damageCap() && up2.effects().size() == 2 && up2.effects().get(0).power() == 3 && up2.effects().get(1).type() != EffectType.LIGHTNING, "Boost: damage capped by new rank, no duplicate effect");
+		check(Boost.uplift(mid, Rank.B, Rank.B, 55, yellow).damage() == 5 && Boost.uplift(mid, Rank.B, Rank.B, 55, yellow).effects().size() == 2, "Boost: same rank unchanged");
+		check(t1.spec().quality() == 70 && t1.scores().form() == 62, "tune: AI path 50 + 20 = 70 (scores unchanged)");
+		var t2 = cl.judgeAsync(px, "", 100).get();
+		check(t2.spec().quality() == 90, "tune: limited to +40");
+		check(cl.judgeAsyncRgb(argb, "", 20).get().spec().quality() == 70 && cl.judgeArmorAsync(skin, "", 20).get().spec().quality() == 70, "tune: rgb and armor paths");
+		var t3 = cl.judgeAsync(px, "", 0).get();
+		check(t3.spec().quality() == 50, "tune 0: unchanged");
 		var s3b = cl.judgeArmorAsync(skin, "").get();
 		check(!s3b.shieldBreak(), "AI: armor never shieldBreak");
 		mode.set("ok");
