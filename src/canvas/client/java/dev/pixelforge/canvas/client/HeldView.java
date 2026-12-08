@@ -1,69 +1,57 @@
 package dev.pixelforge.canvas.client;
 
-import com.mojang.blaze3d.platform.NativeImage;
-import dev.pixelforge.common.Oekaki;
 import dev.pixelforge.core.HeldPose;
-import dev.pixelforge.core.HeldPreview;
-import java.util.Arrays;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.DynamicTexture;
-import net.minecraft.resources.Identifier;
 
-/** 「手に持った時」の小さなプレビュー。HeldPreview（MC 非依存）の結果を DynamicTexture に上げる。絵・持ち方・背景が変わった時だけ描き直す。 */
+/**
+ * 「手に持った時」のプレビュー枠。中身は HeldDummyView（クライアントだけのダミーのプレイヤーが、描きかけの絵のアイテムを右手に持つ三人称の姿を実機の描画で描く）。
+ * 枠内ドラッグ = 左右に回す、ホイール = 拡大縮小。背景は呼び出し側（CanvasScreen.drawBg）が塗る。
+ */
 final class HeldView {
-	private static final Identifier ID = Oekaki.id("dynamic/canvas_held");
+	private final HeldDummyView dummy = new HeldDummyView();
+	private int fx, fy, fw, fh;          // 最後に描いた枠
+	private boolean dragging;
 
-	private DynamicTexture tex;
-	private int w, h;
-	private int[] out;
-	private int lastHash, lastBg = -1;
-	private HeldPose lastPose;
-
-	/** bg は ARGB（0 = 透明）。 */
-	void sync(int[] item, HeldPose pose, int bg, int width, int height) {
-		if (tex == null || width != w || height != h) allocate(width, height);
-		if (tex == null) return;
-		int hash = Arrays.hashCode(item);
-		if (hash == lastHash && bg == lastBg && pose.equals(lastPose)) return;
-		lastHash = hash; lastBg = bg; lastPose = pose;
-		HeldPreview.render(item, pose, w, h, bg, out);
-		NativeImage img = tex.getPixels();
-		if (img == null) return;
-		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) img.setPixel(x, y, out[y * w + x]);
-		tex.upload();
+	/** 枠 (x, y, w, h) に描く。item = 32x32 の ARGB（描きかけ）、pose = 今の持ち方。 */
+	void draw(GuiGraphicsExtractor g, int x, int y, int w, int h, int[] item, HeldPose pose) {
+		fx = x; fy = y; fw = w; fh = h;
+		dummy.draw(g, x, y, x + w, y + h, item, pose);
 	}
 
-	private void allocate(int width, int height) {
-		close();
-		w = width;
-		h = height;
-		out = new int[w * h];
-		lastPose = null;
-		NativeImage img = null;
-		try {
-			img = new NativeImage(w, h, true);
-			DynamicTexture t = new DynamicTexture(() -> "oekaki canvas held", img);
-			img = null;   // 以後は DynamicTexture が持つ
-			Minecraft.getInstance().getTextureManager().register(ID, t);
-			tex = t;
-		} catch (RuntimeException e) {
-			if (img != null) img.close();
-			tex = null;
-		}
+	/** 枠を出さないフレーム（狭すぎる）: 入力判定も無効にする。 */
+	void hide() { fw = fh = 0; dragging = false; }
+
+	boolean inside(double mx, double my) { return fw > 0 && mx >= fx && mx < fx + fw && my >= fy && my < fy + fh; }
+
+	/** 枠内の押下でドラッグ開始（true = 受け取った）。 */
+	boolean mouseClicked(double mx, double my, int button) {
+		if (!inside(mx, my) || (button != 0 && button != 1)) return false;
+		dragging = true;
+		return true;
 	}
 
-	void draw(GuiGraphicsExtractor g, int x, int y) {
-		if (tex == null) return;
-		g.blit(RenderPipelines.GUI_TEXTURED, ID, x, y, 0F, 0F, w, h, w, h, w, h);
+	boolean mouseDragged(double dx) {
+		if (!dragging) return false;
+		dummy.rotate(dx * 1.5);
+		return true;
 	}
 
-	/** DynamicTexture を解放する（画面を閉じるとき）。 */
+	boolean mouseReleased() {
+		if (!dragging) return false;
+		dragging = false;
+		return true;
+	}
+
+	boolean mouseScrolled(double mx, double my, double sy) {
+		if (!inside(mx, my)) return false;
+		dummy.zoom(sy);
+		return true;
+	}
+
+	/** 画面を閉じるとき: ダミーと一時スタックを捨てる。 */
 	void close() {
-		if (tex != null) {
-			try { Minecraft.getInstance().getTextureManager().release(ID); } catch (RuntimeException ignored) { }
-			tex = null;
-		}
+		dragging = false;
+		fw = fh = 0;
+		dummy.discard();
 	}
 }

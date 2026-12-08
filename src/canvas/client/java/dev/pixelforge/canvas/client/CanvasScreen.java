@@ -71,7 +71,8 @@ final class CanvasScreen extends Screen {
 	private boolean rotating;
 	private int vx, vy, V, ctlY;
 	private final int[] ctlX = new int[5], ctlW = new int[5];   // 0=3D 1=展開図 2=正面に戻す 3=マネキン 4=パーツを離す/くっつける
-	private int heldHs = 48;               // 手のプレビューの一辺
+	private int heldHs = 48;               // 手のプレビューの高さ（幅は右列いっぱい = rw）
+	private boolean heldCompact;           // 調整ボタンを詰めて並べる（狭い画面）
 	private int aw, ah;                    // 防具の展開図を置く領域の大きさ
 
 	CanvasScreen(int allowedMask, boolean creative) {
@@ -242,20 +243,20 @@ final class CanvasScreen extends Screen {
 		hintY = contentY + contentH + 6;
 		btnH = small ? 16 : 20;
 		btnY = hintY + 11 + 16;
-		if (heldPanel()) {   // 「持ち方」パネルが完成ボタンに重ならないよう、収まる大きさまでプレビューを縮める
-			int base = Math.min(rw, height < 300 ? 48 : 64);
+		if (heldPanel()) {
+			// 持ち方パネル: 完成ボタンを先に右列の下端へ固定し、ダミーの枠と調整ボタンはその上の残りに収める
 			int noteH = creative ? 0 : 13;
-			int limit = height - 16;
-			heldHs = base;
-			int end;
-			for (;;) {
-				int lastY = 0;
-				for (HBtn hb : heldButtons(0)) lastY = Math.max(lastY, hb.y());
-				end = palY + 11 + heldHs + 4 + lastY + 12;
-				if (end + 2 + btnH + noteH <= limit || heldHs <= 24) break;
-				heldHs -= 4;
+			btnY = height - 16 - noteH - btnH;
+			int top = palY + 11, bottom = btnY - 4;
+			heldCompact = false;
+			int bh = heldButtonsHeight();
+			int room = bottom - top - 4 - bh;
+			if (room < 40) {   // 足りなければ調整ボタンを詰める（行をまたいで流し込み・行間 10）
+				heldCompact = true;
+				bh = heldButtonsHeight();
+				room = bottom - top - 4 - bh;
 			}
-			btnY = Math.max(btnY, end + 2);
+			heldHs = Math.max(0, Math.min(rw * 3 / 2, room));   // 縦長が基本。残りが少なければ縮める（0 なら枠を出さない）
 		}
 		places = draft.armorMode && !draft.view3d ? armorLayout() : List.of();
 		if (draft.armorMode) {
@@ -845,21 +846,29 @@ final class CanvasScreen extends Screen {
 			{"reset", "9", "apply", "10"},
 		};
 		List<HBtn> out = new ArrayList<>();
-		int y = startY;
+		int y = startY, lh = heldCompact ? 10 : 12;
+		int x = rx;
 		for (String[] row : rows) {
-			int x = rx;
+			if (!heldCompact) x = rx;
 			for (int i = 0; i < row.length; i += 2) {
 				String key = row[i];
 				String label = key.equals("−") || key.equals("＋") ? key
 					: key.equals("%v") ? String.format("%.1f", draft.pose.scale()) : t("oekaki.canvas.held." + key);
 				int w = f.width(label);
-				if (x > rx && x + w > rx + rw) { x = rx; y += 12; }
+				if (x > rx && x + w > rx + rw) { x = rx; y += lh; }
 				out.add(new HBtn(label, Integer.parseInt(row[i + 1]), x, y, w));
-				x += w + 8;
+				x += w + (heldCompact ? 6 : 8);
 			}
-			y += 12;
+			if (!heldCompact) y += lh;
 		}
 		return out;
+	}
+
+	/** 調整ボタン全体の高さ。 */
+	private int heldButtonsHeight() {
+		int last = 0;
+		for (HBtn hb : heldButtons(0)) last = Math.max(last, hb.y());
+		return last + (heldCompact ? 10 : 12);
 	}
 
 	private void drawHeldPanel(GuiGraphicsExtractor g, Font f, int mx, int my) {
@@ -868,12 +877,12 @@ final class CanvasScreen extends Screen {
 		section(g, f, t("oekaki.canvas.held.title"), rx, palY);
 		int hs = heldHs;
 		int px = rx, py = palY + 11;
-		int bg = draft.bg == 0 ? 0 : BG_COL[draft.bg];
-		g.fill(px - 1, py - 1, px + hs + 1, py + hs + 1, RULE);
-		drawBg(g, px, py, hs, hs, 8);
-		heldView.sync(draft.item.px, draft.pose, bg, hs, hs);
-		heldView.draw(g, px, py);
-		for (HBtn b : heldButtons(py + hs + 4)) {
+		if (hs >= 8) {
+			g.fill(px - 1, py - 1, px + rw + 1, py + hs + 1, RULE);
+			drawBg(g, px, py, rw, hs, 8);
+			heldView.draw(g, px, py, rw, hs, draft.item.px, draft.pose);
+		} else heldView.hide();   // ダミーのプレイヤーが右手に持つ三人称の姿（ドラッグ=回転、ホイール=拡大）
+		for (HBtn b : heldButtons(py + (hs >= 8 ? hs + 4 : 0))) {
 			boolean click = b.action() >= 0;
 			boolean hov = click && mx >= b.x() - 1 && mx < b.x() + b.w() + 1 && my >= b.y() - 1 && my < b.y() + 10;
 			g.text(f, b.label(), b.x(), b.y(), !click ? MUTED : hov ? PINK : INK, false);
@@ -991,9 +1000,14 @@ final class CanvasScreen extends Screen {
 			draft.bg = (draft.bg + 1) % BG_COL.length;
 			return true;
 		}
+		if (b == 0 && heldPanel() && mx >= rx && mx < rx + rw && my >= btnY && my < btnY + btnH) {   // 完成ボタンは持ち方パネルより先に判定
+			if (!draft.isEmpty()) submit();
+			return true;
+		}
+		if (heldPanel() && heldView.mouseClicked(mx, my, b)) return true;   // 枠内ドラッグで回す
 		if (b == 0 && heldPanel()) {
 			int hs = heldHs;
-			for (HBtn hb : heldButtons(palY + 11 + hs + 4))
+			for (HBtn hb : heldButtons(palY + 11 + (hs >= 8 ? hs + 4 : 0)))
 				if (hb.action() >= 0 && mx >= hb.x() - 1 && mx < hb.x() + hb.w() + 1 && my >= hb.y() - 1 && my < hb.y() + 10) { heldAction(hb.action()); return true; }
 		}
 		if (b == 0 && my < 19) {   // ヘッダーの「アイテム / 防具」
@@ -1179,6 +1193,7 @@ final class CanvasScreen extends Screen {
 		layout();
 		lastMouseX = (int) e.x();
 		lastMouseY = (int) e.y();
+		if (heldView.mouseDragged(dx)) return true;
 		if (rotating) {
 			draft.yaw += dx * 0.8;
 			draft.pitch = Math.max(-80, Math.min(80, draft.pitch + dy * 0.8));   // 上下は ±80 度で止める（縦の向きは直感に合わせて反転）
@@ -1212,6 +1227,7 @@ final class CanvasScreen extends Screen {
 	@Override
 	public boolean mouseReleased(MouseButtonEvent e) {
 		layout();
+		if (heldView.mouseReleased()) return true;
 		if (dragTarget != 0) { dragTarget = 0; return true; }
 		if (rotating) { rotating = false; return true; }
 		if (lineActive) {
@@ -1235,6 +1251,7 @@ final class CanvasScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+		if (heldPanel() && heldView.mouseScrolled(mx, my, sy)) return true;   // 持ち方の枠: ホイール=拡大縮小
 		if (is3d() && mx >= vx && mx < vx + V && my >= vy && my < vy + V) {
 			draft.zoom = Math.max(0.6, Math.min(3.0, draft.zoom * Math.pow(1.1, sy)));   // ホイール=拡大（0.6〜3）
 			return true;
