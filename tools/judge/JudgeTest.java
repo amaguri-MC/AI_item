@@ -66,13 +66,17 @@ public class JudgeTest {
 		check(Rank.of(79) == Rank.A && Rank.of(80) == Rank.S && Rank.of(9) == Rank.D && Rank.of(10) == Rank.C, "config: thresholds borders");
 		Files.writeString(cp, "{\"weights\":{\"form\":0,\"coloring\":0,\"detail\":0},\"rankThresholds\":[50,40,70,90]}");
 		c2.load();
-		check(c2.weights().equals(Scoring.Weights.DEFAULT) && Arrays.equals(Rank.thresholds(), new int[] {20, 45, 70, 90}), "config: invalid -> defaults");
+		check(c2.weights().equals(Scoring.Weights.DEFAULT) && Arrays.equals(Rank.thresholds(), new int[] {15, 35, 60, 82}), "config: invalid -> defaults");
 		Files.writeString(cp, "{\"weights\":\"x\",\"rankThresholds\":[1,2,3]}");
 		c2.load();
-		check(c2.weights().equals(Scoring.Weights.DEFAULT) && Arrays.equals(Rank.thresholds(), new int[] {20, 45, 70, 90}), "config: wrong types -> defaults");
+		check(c2.weights().equals(Scoring.Weights.DEFAULT) && Arrays.equals(Rank.thresholds(), new int[] {15, 35, 60, 82}), "config: wrong types -> defaults");
 		c2.save();
 		c2.load();
-		check(Arrays.equals(c2.thresholds(), new int[] {20, 45, 70, 90}), "config: save/load roundtrip");
+		check(Arrays.equals(c2.thresholds(), new int[] {15, 35, 60, 82}), "config: save/load roundtrip");
+		// 古い既定値（20,45,70,90）が残った設定は新しい既定に移し、ファイルにも書き戻す
+		Files.writeString(cp, "{\"apiKey\":\"k\",\"rankThresholds\":[20,45,70,90]}");
+		c2.load();
+		check(Arrays.equals(Rank.thresholds(), new int[] {15, 35, 60, 82}) && Files.readString(cp).contains("15, 35, 60, 82") && Files.readString(cp).contains("\"k\""), "config: old default thresholds migrated");
 
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
@@ -83,7 +87,7 @@ public class JudgeTest {
 		Map<?, ?> m = (Map<?, ?>) JsonLite.parse(body);
 		check("claude-sonnet-5-5".equals(m.get("model")), "body.model");
 		check(m.get("max_tokens") instanceof Number, "body.max_tokens");
-		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("JSON") && s.contains("40前後") && s.contains("90以上") && s.contains("20未満") && s.contains("scores") && s.contains("form") && s.contains("coloring") && s.contains("detail") && s.contains("シルエット") && s.contains("ハイライト") && s.contains("線の整理")
+		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("JSON") && s.contains("50前後") && s.contains("85以上") && s.contains("15未満") && s.contains("scores") && s.contains("form") && s.contains("coloring") && s.contains("detail") && s.contains("シルエット") && s.contains("ハイライト") && s.contains("線の整理")
 			&& s.contains("大きさ・塗った面積・色の数そのものは点にしない") && s.contains("まとまりが無ければ") && s.contains("ベタ塗りなら detail は低い") && !s.contains("落書き") && !s.contains("神絵"), "body.system");
 		List<?> msgs = (List<?>) m.get("messages");
 		Map<?, ?> msg = (Map<?, ?>) msgs.get(0);
@@ -254,7 +258,7 @@ public class JudgeTest {
 		Rank.setThresholds(1, 2, 3, Math.max(4, Math.min(lq, 100)));
 		var ls = PetJudge.local(rich, 5);
 		boolean wasS = ls.spec().rank() == Rank.S;
-		Rank.setThresholds(20, 45, 70, 90);
+		Rank.setThresholds(15, 35, 60, 82);
 		var ln = PetJudge.local(rich, 5);
 		check(wasS && ls.spec().effects().size() == 2 && ls.spec().effects().get(0).type() != ls.spec().effects().get(1).type(), "local pet: S -> 2 buffs (q=" + lq + " " + ls.spec().rank() + " " + ls.spec().effects() + ")");
 		check(ln.spec().rank() != Rank.S && ln.spec().effects().size() <= 1, "local pet: non-S -> at most 1 buff");

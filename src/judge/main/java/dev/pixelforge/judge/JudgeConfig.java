@@ -18,15 +18,19 @@ public final class JudgeConfig {
 	private volatile String model = DEFAULT_MODEL;
 	private volatile int budget = DEFAULT_BUDGET;
 	private volatile int timeoutSec = DEFAULT_TIMEOUT_SEC;
-	public static final int[] DEFAULT_THRESHOLDS = {20, 45, 70, 90};
+	public static final int[] DEFAULT_THRESHOLDS = {15, 35, 60, 82}; // 2026-12-08 ユーザー決定「少し優しく」
+	/** 前の既定値。設定ファイルにこれがそのまま残っていたら新しい既定に置き換える（自分で変えた値は残す）。 */
+	private static final int[] OLD_DEFAULT_THRESHOLDS = {20, 45, 70, 90};
 	private volatile Scoring.Weights weights = Scoring.Weights.DEFAULT;
 	private volatile int[] thresholds = DEFAULT_THRESHOLDS.clone();
+	/** 読み込み中に古い既定値を新しい既定へ置き換えたら true（読み終わったら書き戻す）。 */
+	private boolean needsSave;
 
 	public JudgeConfig(Path file) { this.file = file; }
 
 	/** 読み込む。無ければ既定値で作る。壊れていたら既定値のまま（ファイルは上書きしない）。 */
 	public synchronized void load() {
-		if (!Files.exists(file)) { Rank.setThresholds(20, 45, 70, 90); save(); return; }
+		if (!Files.exists(file)) { Rank.setThresholds(DEFAULT_THRESHOLDS[0], DEFAULT_THRESHOLDS[1], DEFAULT_THRESHOLDS[2], DEFAULT_THRESHOLDS[3]); save(); return; }
 		try {
 			Object o = JsonLite.parse(Files.readString(file, StandardCharsets.UTF_8));
 			if (!(o instanceof Map<?, ?> m)) return;
@@ -35,6 +39,7 @@ public final class JudgeConfig {
 			model = m.get("model") instanceof String s && !s.isBlank() ? s.strip() : DEFAULT_MODEL;
 			budget = m.get("budget") instanceof Number n ? Math.max(1, Math.min(30, n.intValue())) : DEFAULT_BUDGET;
 			timeoutSec = m.get("timeoutSec") instanceof Number n ? Math.max(3, Math.min(120, n.intValue())) : DEFAULT_TIMEOUT_SEC;
+			if (needsSave) { needsSave = false; save(); }
 		} catch (IOException | RuntimeException e) {
 			// 壊れた設定は無視して既定値で動く
 		}
@@ -48,14 +53,17 @@ public final class JudgeConfig {
 			if (nw.valid()) weights = nw; else warn("weights が不正なので既定（1,1,1）に戻しました");
 		} else if (m.containsKey("weights")) warn("weights が不正なので既定（1,1,1）に戻しました");
 		thresholds = DEFAULT_THRESHOLDS.clone();
+		boolean migrated = false;
 		if (m.get("rankThresholds") instanceof List<?> l) {
 			int[] t = new int[4];
 			boolean ok = l.size() == 4;
 			for (int i = 0; ok && i < 4; i++) { if (l.get(i) instanceof Number n) t[i] = n.intValue(); else ok = false; }
 			ok = ok && 0 < t[0] && t[0] < t[1] && t[1] < t[2] && t[2] < t[3] && t[3] <= 100;
-			if (ok) thresholds = t; else warn("rankThresholds が不正なので既定（20,45,70,90）に戻しました");
-		} else if (m.containsKey("rankThresholds")) warn("rankThresholds が不正なので既定（20,45,70,90）に戻しました");
+			if (ok && java.util.Arrays.equals(t, OLD_DEFAULT_THRESHOLDS)) { migrated = true; ok = false; } // 古い既定 → 新しい既定へ
+			if (ok) thresholds = t; else if (!migrated) warn("rankThresholds が不正なので既定（15,35,60,82）に戻しました");
+		} else if (m.containsKey("rankThresholds")) warn("rankThresholds が不正なので既定（15,35,60,82）に戻しました");
 		Rank.setThresholds(thresholds[0], thresholds[1], thresholds[2], thresholds[3]);
+		if (migrated) needsSave = true;
 	}
 
 	private static double num(Object o) { return o instanceof Number n ? n.doubleValue() : Double.NaN; }
