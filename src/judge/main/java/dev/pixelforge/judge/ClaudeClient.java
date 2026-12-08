@@ -27,10 +27,46 @@ public final class ClaudeClient {
 	public static final String FALLBACK_NOTE = "AIにつながらなかったので、形と色で鑑定したぞ";
 	public static final int SCALE = 8, ARMOR_SCALE = 4, MAX_TOKENS = 600;
 
-	/** 鑑定結果。fallback=true ならローカル判定。 */
-	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly) {
-		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null, false); }
-		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) { this(spec, fallback, scores, false); }
+	/** AI が使えなかった理由。 */
+	public enum Kind { NO_KEY, AUTH, BUSY, TIMEOUT, NETWORK, FORMAT }
+
+	/** 再試行する種類: 通信エラー・タイムアウト・429・5xx/529。キー未設定・401/403・形式エラーはしない。 */
+	public static boolean retryable(Kind k) { return k == Kind.BUSY || k == Kind.TIMEOUT || k == Kind.NETWORK; }
+
+	public static Kind classifyStatus(int code) {
+		if (code == 401 || code == 403) return Kind.AUTH;
+		if (code == 429 || code >= 500) return Kind.BUSY; // 529（過負荷）を含む
+		return Kind.FORMAT;
+	}
+
+	/** 通信の例外から種類を決める。 */
+	public static Kind classify(Throwable e) {
+		while ((e instanceof java.util.concurrent.CompletionException || e instanceof java.util.concurrent.ExecutionException) && e.getCause() != null) e = e.getCause();
+		if (e instanceof Failure f) return f.kind;
+		if (e instanceof java.util.concurrent.TimeoutException || e instanceof java.net.http.HttpTimeoutException
+			|| e instanceof java.net.http.HttpConnectTimeoutException) return Kind.TIMEOUT;
+		if (e instanceof java.io.IOException || e instanceof java.nio.channels.ClosedChannelException) return Kind.NETWORK;
+		if (e instanceof IllegalArgumentException || e instanceof IllegalStateException) return Kind.FORMAT;
+		return Kind.NETWORK;
+	}
+
+	/** AI 呼び出しの失敗（理由つき）。メッセージには鍵を含めない。 */
+	public static final class Failure extends RuntimeException {
+		public final Kind kind;
+		public Failure(Kind kind, String msg) { super(msg); this.kind = kind; }
+	}
+
+	/** 再試行までの待ち（ミリ秒）。既定は 1 秒、3 秒（最大2回）。テストで短くする。 */
+	private volatile long[] retryDelaysMs = {1000, 3000};
+	public void setRetryDelaysMs(long... d) { retryDelaysMs = d.clone(); }
+
+	/** 鑑定結果。fallback=true ならローカル判定（failKind がその理由）。 */
+	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly, Kind failKind) {
+		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null, false, null); }
+		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) { this(spec, fallback, scores, false, null); }
+		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly) { this(spec, fallback, scores, fly, null); }
+		/** ローカル判定になった理由を付ける。 */
+		public JudgeResult withFail(Kind k) { return new JudgeResult(spec, fallback, scores, fly, k); }
 	}
 
 	private final JudgeConfig config;
@@ -93,7 +129,7 @@ public final class ClaudeClient {
 											   dev.pixelforge.core.ArmorSlot armorSlot, java.util.function.UnaryOperator<ItemSpec> fix,
 											   java.util.function.BiFunction<JudgeResult, String, JudgeResult> post) {
 		String key = config.effectiveKey();
-		if (key.isEmpty()) return CompletableFuture.completedFuture(localJudge.get());
+		if (key.isEmpty()) return CompletableFuture.completedFuture(localJudge.get().withFail(Kind.NO_KEY));
 		try {
 			int timeoutSec = config.timeoutSec();
 			String body = buildRequestBody(config.model(), png, hint, armorSlot, mode == MODE_PET);
@@ -104,18 +140,44 @@ public final class ClaudeClient {
 				.header("anthropic-version", "2023-06-01")
 				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
 				.build();
-			return http.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-				.orTimeout(timeoutSec + 5L, TimeUnit.SECONDS)
-				.thenApply(res -> {
-					if (res.statusCode() != 200) throw new IllegalStateException("HTTP " + res.statusCode());
-					String text = extractText(res.body());
-					JudgeResult r = build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights());
-					return post == null ? r : post.apply(r, text);
+			return callWithRetry(req, timeoutSec, 0)
+				.thenApply(resBody -> {
+					try {
+						String text = extractText(resBody);
+						JudgeResult r = build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights());
+						return post == null ? r : post.apply(r, text);
+					} catch (RuntimeException e) {
+						throw new Failure(Kind.FORMAT, "bad response");
+					}
 				})
-				.exceptionally(e -> localJudge.get());
+				.exceptionally(e -> localJudge.get().withFail(classify(e)));
 		} catch (RuntimeException e) {
-			return CompletableFuture.completedFuture(localJudge.get());
+			return CompletableFuture.completedFuture(localJudge.get().withFail(Kind.NETWORK));
 		}
+	}
+
+	/** 1回送る。失敗は Failure（種類つき）にして返す。 */
+	private CompletableFuture<String> sendOnce(HttpRequest req, int timeoutSec) {
+		return http.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+			.orTimeout(timeoutSec + 5L, TimeUnit.SECONDS)
+			.thenApply(res -> {
+				if (res.statusCode() != 200) throw new Failure(classifyStatus(res.statusCode()), "HTTP " + res.statusCode());
+				return res.body();
+			});
+	}
+
+	/** 再試行できる失敗なら、待ってからもう一度（retryDelaysMs の回数まで）。 */
+	private CompletableFuture<String> callWithRetry(HttpRequest req, int timeoutSec, int attempt) {
+		return sendOnce(req, timeoutSec).handle((text, e) -> {
+			if (e == null) return CompletableFuture.completedFuture(text);
+			Kind k = classify(e);
+			long[] delays = retryDelaysMs;
+			if (retryable(k) && attempt < delays.length) {
+				java.util.concurrent.Executor later = CompletableFuture.delayedExecutor(delays[attempt], TimeUnit.MILLISECONDS);
+				return CompletableFuture.supplyAsync(() -> (Void) null, later).thenCompose(x -> callWithRetry(req, timeoutSec, attempt + 1));
+			}
+			return CompletableFuture.<String>failedFuture(new Failure(k, "failed " + k));
+		}).thenCompose(f -> f);
 	}
 
 	/** scores があれば重み付き平均で quality を決め（返答の quality より優先）、ランクで丸める。 */

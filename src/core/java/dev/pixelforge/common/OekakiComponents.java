@@ -49,6 +49,11 @@ public final class OekakiComponents {
 			.networkSynchronized(ByteBufCodecs.STRING_UTF8.map(dev.pixelforge.core.HeldPose::decode, dev.pixelforge.core.HeldPose::encode))
 			.build());
 
+	/** 仮鑑定（AI につながらず形と色のローカル判定で作った）なら true。AI で鑑定し直すと外れる（付けない）。 */
+	public static final DataComponentType<Boolean> PROVISIONAL = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("provisional"), DataComponentType.<Boolean>builder()
+			.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL).build());
+
 	/** ペットの動き方（true = 浮く＝頭の横、false = 歩く＝足元）。kind=PET のアイテムに付く。 */
 	public static final DataComponentType<Boolean> PET_FLY = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
 		Oekaki.id("pet_fly"), DataComponentType.<Boolean>builder()

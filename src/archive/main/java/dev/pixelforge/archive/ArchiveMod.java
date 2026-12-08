@@ -21,6 +21,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.item.ItemStack;
 
 /** 保管庫の入口。ArchiveAction の受信、/oekaki item list [名前]、保存のタイミング。 */
 public final class ArchiveMod implements ModInitializer {
@@ -74,6 +75,20 @@ public final class ArchiveMod implements ModInitializer {
 						case NO_DIAMONDS -> { }
 					}
 					sendPage(p, owner, a.page());
+				}
+				case ArchiveAction.REJUDGE -> {
+					ItemStack src = p.getUUID().equals(owner) ? ItemArchive.provisionalCopy(owner, a.id()) : null;   // 本人・仮鑑定だけ
+					if (src == null) {
+						p.sendSystemMessage(Component.literal("鑑定し直せるのは自分の仮鑑定の作品だけ"), true);
+						sendPage(p, owner, a.page());
+					} else {
+						int id = a.id(), pg = a.page();
+						dev.pixelforge.judge.JudgeService.rejudge(p, src, result -> {
+							try {
+								if (ItemArchive.replace(p.level().getServer(), owner, id, result)) sendPage(p, owner, pg);
+							} catch (Throwable ignored) { }
+						});
+					}
 				}
 				default -> { }
 			}

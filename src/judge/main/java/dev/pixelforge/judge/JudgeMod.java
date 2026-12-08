@@ -65,6 +65,10 @@ public final class JudgeMod implements ModInitializer {
 						reply(ctx.getSource(), Component.translatable("oekaki.judge.command.debug.off"));
 						return 1;
 					})))
+				.then(Commands.literal("rejudge").executes(ctx -> { // 誰でも（自分の仮鑑定アイテムだけ）
+					JudgeService.rejudgeHeld(ctx.getSource().getPlayerOrException());
+					return 1;
+				}))
 				.then(Commands.literal("reload").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(ctx -> {
 					cfg.load();
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.reloaded"));

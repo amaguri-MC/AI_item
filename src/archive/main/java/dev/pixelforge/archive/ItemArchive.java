@@ -215,6 +215,55 @@ public final class ItemArchive {
 		return Result.OK;
 	}
 
+	/** 仮鑑定か。 */
+	public static boolean isProvisional(ItemStack s) {
+		return !Boolean.FALSE.equals(s.get(OekakiComponents.PROVISIONAL));   // 部品なし（旧版の作品）か true
+	}
+
+	/** 鑑定し直し用: 持ち主本人の、仮鑑定の作品のコピー。無ければ null。 */
+	public static synchronized ItemStack provisionalCopy(UUID owner, int id) {
+		Book b = BOOKS.get(owner);
+		Rec r = b == null ? null : find(b, id);
+		return r == null || !isProvisional(r.stack) ? null : r.stack.copy();
+	}
+
+	/** 作品を置き換える（鑑定し直しの成功時）。id は変えない。成功したら true。 */
+	public static synchronized boolean replace(MinecraftServer server, UUID owner, int id, ItemStack stack) {
+		try {
+			Book b = BOOKS.get(owner);
+			if (b == null || stack == null || stack.isEmpty()) return false;
+			for (int i = 0; i < b.recs.size(); i++) {
+				Rec r = b.recs.get(i);
+				if (r.id != id || r.stack == null) continue;
+				ItemStack copy = stack.copy();
+				copy.setCount(1);
+				b.recs.set(i, new Rec(r.id, r.createdAt, copy, null));
+				save(b);
+				return true;
+			}
+		} catch (Throwable t) {
+			LOG.warn("archive: replace failed: {}", t.toString());
+		}
+		return false;
+	}
+
+	/** 絵の部品（DRAWING_RGB / DRAWING / ARMOR_SKIN）が一致する最新の作品の id。無ければ -1。 */
+	public static synchronized int findIdByDrawing(MinecraftServer server, UUID owner, ItemStack stack) {
+		Book b = BOOKS.get(owner);
+		if (b == null || stack == null) return -1;
+		for (int i = b.recs.size() - 1; i >= 0; i--) {
+			Rec r = b.recs.get(i);
+			if (r.stack != null && sameDrawing(r.stack, stack)) return r.id;
+		}
+		return -1;
+	}
+
+	private static boolean sameDrawing(ItemStack a, ItemStack b) {
+		if (!java.util.Arrays.equals(a.get(OekakiComponents.DRAWING_RGB), b.get(OekakiComponents.DRAWING_RGB))) return false;
+		if (!java.util.Arrays.equals(a.get(OekakiComponents.DRAWING), b.get(OekakiComponents.DRAWING))) return false;
+		return java.util.Objects.equals(a.get(OekakiComponents.ARMOR_SKIN), b.get(OekakiComponents.ARMOR_SKIN));
+	}
+
 	private static Rec find(Book b, int id) {
 		for (Rec r : b.recs) if (r.id == id && r.stack != null) return r;
 		return null;

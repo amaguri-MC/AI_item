@@ -93,6 +93,16 @@ public final class DrawnItemFactory {
 		return stack;
 	}
 
+	/** 仮鑑定（ローカル判定）の印。PROVISIONAL を付け、説明行の最後に灰色で一言足す（二重には足さない）。 */
+	public static void markProvisional(ItemStack stack) {
+		stack.set(OekakiComponents.PROVISIONAL, true);
+		ItemLore lore = stack.get(DataComponents.LORE);
+		List<Component> lines = new ArrayList<>(lore != null ? lore.lines() : List.of());
+		Component note = line(Component.translatable("oekaki.item.lore.provisional"), 0x888888);
+		if (!lines.contains(note)) lines.add(note);
+		stack.set(DataComponents.LORE, new ItemLore(lines));
+	}
+
 	/** ペット（kind=PET）。手に持っても何もしない。出現と動きは pet 担当が PET_FLY / SPEC を見て行う。最大スタック 1。 */
 	public static ItemStack createPet(ItemSpec spec, int[] argb, boolean fly, String author) {
 		ItemStack stack = new ItemStack(ItemMod.DRAWN_ITEM, 1);

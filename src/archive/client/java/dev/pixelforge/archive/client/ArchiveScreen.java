@@ -1,5 +1,6 @@
 package dev.pixelforge.archive.client;
 
+import dev.pixelforge.common.OekakiComponents;
 import dev.pixelforge.common.OekakiPayloads.ArchiveAction;
 import dev.pixelforge.common.OekakiPayloads.ArchiveEntry;
 import dev.pixelforge.common.OekakiPayloads.ArchivePage;
@@ -128,6 +129,15 @@ final class ArchiveScreen extends Screen {
 
 	private static boolean hit(int mx, int my, int x, int y, int w, int h) { return mx >= x && mx < x + w && my >= y - 1 && my < y + h; }
 
+	private boolean isOwner() {
+		var pl = Minecraft.getInstance().player;
+		return pl != null && pl.getUUID().equals(page.owner());
+	}
+
+	private boolean canRejudge(ArchiveEntry e) {
+		return isOwner() && !Boolean.FALSE.equals(e.stack().get(OekakiComponents.PROVISIONAL));
+	}
+
 	private boolean affordable(ArchiveEntry e) { return e.cost() <= page.diamonds(); }
 
 	private void drawCell(GuiGraphicsExtractor g, Font f, ArchiveEntry e, int i, boolean hov, int mx, int my) {
@@ -152,6 +162,10 @@ final class ArchiveScreen extends Screen {
 			int w = f.width(s);
 			g.fill(x + 1, y + 1, x + 4 + w, y + 11, INK);
 			g.text(f, s, x + 3, y + 2, 0xFF000000 | r.color(), false);
+		}
+		if (!Boolean.FALSE.equals(e.stack().get(OekakiComponents.PROVISIONAL))) {
+			int bx = x + 1 + (r != null ? f.width(r.name()) + 4 : 0) + 1;
+			g.text(f, t(e.stack().get(OekakiComponents.PROVISIONAL) == null ? "oekaki.archive.old" : "oekaki.archive.provisional"), bx, y + 2, MUTED, false);
 		}
 		// 右下: ダイヤ数
 		if (e.cost() > 0) {
@@ -192,6 +206,7 @@ final class ArchiveScreen extends Screen {
 		lines.addAll(Screen.getTooltipFromItem(Minecraft.getInstance(), e.stack()));
 		String date = DateTimeFormatter.ofPattern(t("oekaki.archive.date")).format(Instant.ofEpochMilli(e.createdAt()).atZone(ZoneId.systemDefault()));
 		lines.add(Component.literal(t("oekaki.archive.created", date)).withColor(0xAAAAAA));
+		if (canRejudge(e)) lines.add(Component.translatable("oekaki.archive.rejudge").withColor(0xFF9ACB));
 		if (e.cost() <= 0) lines.add(Component.translatable("oekaki.archive.free").withColor(0x55FF55));
 		else {
 			boolean ok = affordable(e);
@@ -207,6 +222,16 @@ final class ArchiveScreen extends Screen {
 	public boolean mouseClicked(MouseButtonEvent e, boolean dbl) {
 		layout();
 		int mx = (int) e.x(), my = (int) e.y();
+		if (e.button() == 1) {   // 右クリック: 仮鑑定の作品を AI で鑑定し直す（持ち主本人だけ）
+			List<ArchiveEntry> rs = page.entries();
+			for (int i = 0; i < rs.size() && i < COLS * ROWS; i++) {
+				int x = gx + (i % COLS) * cell, y = gy + (i / COLS) * cell;
+				if (mx < x || mx >= x + cell || my < y || my >= y + cell) continue;
+				if (canRejudge(rs.get(i))) { click(); send(ArchiveAction.REJUDGE, rs.get(i).id()); say(t("oekaki.archive.rejudging")); return true; }
+				break;
+			}
+			return true;
+		}
 		if (e.button() != 0) return super.mouseClicked(e, dbl);
 		if (page.page() > 0 && hit(mx, my, prevX, footY, arrowW + 2, 10)) { flip(-1); return true; }
 		if (page.page() + 1 < page.pages() && hit(mx, my, nextX, footY, arrowW + 2, 10)) { flip(1); return true; }

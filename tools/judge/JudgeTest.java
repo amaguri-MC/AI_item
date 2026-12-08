@@ -98,14 +98,18 @@ public class JudgeTest {
 		// --- モックサーバーで ClaudeClient ---
 		AtomicReference<String> mode = new AtomicReference<>("ok");
 		AtomicReference<String> gotKey = new AtomicReference<>(), gotVer = new AtomicReference<>(), gotBody = new AtomicReference<>();
+		java.util.concurrent.atomic.AtomicInteger hits = new java.util.concurrent.atomic.AtomicInteger();
 		HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		srv.createContext("/v1/messages", ex -> {
 			gotKey.set(ex.getRequestHeaders().getFirst("x-api-key"));
 			gotVer.set(ex.getRequestHeaders().getFirst("anthropic-version"));
 			gotBody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 			String md = mode.get();
-			if (md.equals("hang")) { try { Thread.sleep(8000); } catch (InterruptedException e) {} }
-			int code = md.equals("500") ? 500 : 200;
+			int n = hits.incrementAndGet();
+			if (md.equals("hang")) { try { Thread.sleep(4000); } catch (InterruptedException e) {} }
+			int code = switch (md) { case "500" -> 500; case "529" -> 529; case "401" -> 401; case "403" -> 403; case "400" -> 400;
+				case "429first" -> n == 1 ? 429 : 200; default -> 200; };
+			if (md.equals("429first")) md = "ok";
 			String resp = switch (md) {
 				case "ok" -> "{\"content\":[{\"type\":\"text\",\"text\":\"```json\\n{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える剣\\\",\\\"quality\\\":30,\\\"damage\\\":12,\\\"attackSpeed\\\":1.6,\\\"durability\\\":250,\\\"cooldownTicks\\\":0,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"POISON\\\",\\\"power\\\":3}]}\\n```\"}]}";
 				case "armorkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"ARMOR\\\",\\\"name\\\":\\\"鉄の鎧\\\",\\\"description\\\":\\\"硬い\\\",\\\"quality\\\":50,\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
@@ -133,10 +137,11 @@ public class JudgeTest {
 		check(Files.exists(out.resolve("cfg/oekaki.json")), "config created");
 		check(cfg.model().equals("claude-sonnet-5-5") && cfg.timeoutSec() == 20, "config defaults");
 		ClaudeClient cl = new ClaudeClient(cfg, uri);
+		cl.setRetryDelaysMs(10, 10);
 
 		if (System.getenv("ANTHROPIC_API_KEY") == null) {
 			var r0 = cl.judgeAsync(px, "").get();
-			check(r0.fallback() && gotKey.get() == null, "no key -> local, no request");
+			check(r0.fallback() && gotKey.get() == null && r0.failKind() == ClaudeClient.Kind.NO_KEY, "no key -> local, no request");
 		}
 		cfg.setApiKey("sk-test-123");
 		var r1 = cl.judgeAsync(px, "").get();
@@ -264,14 +269,59 @@ public class JudgeTest {
 		// 接続不能
 		var dead = new ClaudeClient(cfg, URI.create("http://127.0.0.1:1/v1/messages")).judgeAsync(px, "").get();
 		check(dead.fallback(), "connection refused -> local");
-		// タイムアウト（設定の下限 3 秒 → hang 8 秒）
+		// --- 自動リトライと失敗理由 ---
+		check(ClaudeClient.retryable(ClaudeClient.Kind.BUSY) && ClaudeClient.retryable(ClaudeClient.Kind.TIMEOUT) && ClaudeClient.retryable(ClaudeClient.Kind.NETWORK)
+			&& !ClaudeClient.retryable(ClaudeClient.Kind.NO_KEY) && !ClaudeClient.retryable(ClaudeClient.Kind.AUTH) && !ClaudeClient.retryable(ClaudeClient.Kind.FORMAT), "retryable by kind");
+		check(ClaudeClient.classifyStatus(401) == ClaudeClient.Kind.AUTH && ClaudeClient.classifyStatus(403) == ClaudeClient.Kind.AUTH
+			&& ClaudeClient.classifyStatus(429) == ClaudeClient.Kind.BUSY && ClaudeClient.classifyStatus(500) == ClaudeClient.Kind.BUSY
+			&& ClaudeClient.classifyStatus(503) == ClaudeClient.Kind.BUSY && ClaudeClient.classifyStatus(529) == ClaudeClient.Kind.BUSY
+			&& ClaudeClient.classifyStatus(400) == ClaudeClient.Kind.FORMAT && ClaudeClient.classifyStatus(404) == ClaudeClient.Kind.FORMAT, "classify HTTP status");
+		check(ClaudeClient.classify(new java.util.concurrent.CompletionException(new java.net.http.HttpTimeoutException("t"))) == ClaudeClient.Kind.TIMEOUT
+			&& ClaudeClient.classify(new java.util.concurrent.TimeoutException()) == ClaudeClient.Kind.TIMEOUT
+			&& ClaudeClient.classify(new java.net.ConnectException()) == ClaudeClient.Kind.NETWORK
+			&& ClaudeClient.classify(new IllegalArgumentException()) == ClaudeClient.Kind.FORMAT, "classify exceptions");
+		cl.setRetryDelaysMs(200, 300);
+		mode.set("500"); hits.set(0);
+		long r0 = System.currentTimeMillis();
+		var f500 = cl.judgeAsync(px, "").get();
+		long rdt = System.currentTimeMillis() - r0;
+		check(hits.get() == 3 && f500.fallback() && f500.failKind() == ClaudeClient.Kind.BUSY && rdt >= 480, "500: 3 attempts (1+2 retries) with waits, BUSY (" + rdt + " ms)");
+		cl.setRetryDelaysMs(10, 10);
+		mode.set("529"); hits.set(0);
+		check(cl.judgeAsync(px, "").get().failKind() == ClaudeClient.Kind.BUSY && hits.get() == 3, "529: retried");
+		for (String md : new String[] {"401", "403"}) {
+			mode.set(md); hits.set(0);
+			var r = cl.judgeAsync(px, "").get();
+			check(hits.get() == 1 && r.fallback() && r.failKind() == ClaudeClient.Kind.AUTH, md + ": no retry, AUTH");
+		}
+		mode.set("400"); hits.set(0);
+		check(cl.judgeAsync(px, "").get().failKind() == ClaudeClient.Kind.FORMAT && hits.get() == 1, "400: no retry, FORMAT");
+		mode.set("garbage"); hits.set(0);
+		check(cl.judgeAsync(px, "").get().failKind() == ClaudeClient.Kind.FORMAT && hits.get() == 1, "unparseable reply: no retry, FORMAT");
+		mode.set("429first"); hits.set(0);
+		var r429 = cl.judgeAsync(px, "").get();
+		check(hits.get() == 2 && !r429.fallback() && r429.failKind() == null, "429 then ok: retried once, AI result");
+		mode.set("ok");
+		check(!cl.judgeAsync(px, "").get().fallback() && cl.judgeAsync(px, "").get().failKind() == null, "success has no failKind");
+		var dead2 = new ClaudeClient(cfg, URI.create("http://127.0.0.1:1/v1/messages"));
+		dead2.setRetryDelaysMs(10, 10);
+		check(dead2.judgeAsync(px, "").get().failKind() == ClaudeClient.Kind.NETWORK, "connection refused: NETWORK");
+		// タイムアウト（設定の下限 3 秒 → hang 4 秒、3 回試す）
 		Files.writeString(out.resolve("cfg/oekaki.json"), "{\"apiKey\":\"sk-test-123\",\"timeoutSec\":3}");
 		cfg.load();
 		mode.set("hang");
 		long t0 = System.currentTimeMillis();
 		var to = cl.judgeAsync(px, "").get();
 		long dt = System.currentTimeMillis() - t0;
-		check(to.fallback() && dt < 7000, "timeout -> local (" + dt + " ms)");
+		check(to.fallback() && to.failKind() == ClaudeClient.Kind.TIMEOUT && dt > 8000 && dt < 20000, "timeout: retried, TIMEOUT (" + dt + " ms)");
+		// キー無し: 再試行も通信もしない
+		Files.writeString(out.resolve("cfg/oekaki.json"), "{\"apiKey\":\"\"}");
+		cfg.load();
+		if (System.getenv("ANTHROPIC_API_KEY") == null) {
+			mode.set("ok"); hits.set(0);
+			var nk = cl.judgeAsync(px, "").get();
+			check(hits.get() == 0 && nk.failKind() == ClaudeClient.Kind.NO_KEY, "no key: NO_KEY, no request");
+		}
 		check(!Files.readString(out.resolve("cfg/oekaki.json")).isEmpty(), "config file kept");
 		srv.stop(0);
 		System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");

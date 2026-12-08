@@ -116,6 +116,26 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			log("after submit: %s", got);
 			context.takeScreenshot("05_done");
 
+			// 4b) キー無し → 仮鑑定の印。/oekaki rejudge しても（キー無しなので）失敗して何も変わらない
+			String prov = server.computeOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				for (int i = 0; i < 36; i++) {
+					ItemStack st = p.getInventory().getItem(i);
+					if (st.has(OekakiComponents.SPEC)) { p.getInventory().setSelectedSlot(i); return "provisional=" + st.get(OekakiComponents.PROVISIONAL) + " name=" + st.getHoverName().getString(); }
+				}
+				return "none";
+			});
+			log("provisional after local judge: %s", prov);
+			context.waitTicks(110);
+			server.runCommand("execute as @p run oekaki rejudge");
+			context.waitTicks(120);
+			String prov2 = server.computeOnServer(s -> {
+				ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem();
+				return "provisional=" + st.get(OekakiComponents.PROVISIONAL) + " name=" + st.getHoverName().getString();
+			});
+			log("after rejudge without key: %s", prov2);
+			context.takeScreenshot("05a_rejudge_failed_chat");
+
 			// 5) 使っていない色（青）を混ぜた絵は拒否
 			Drawing bad = sword(); bad.set(0, 0, Palette.BLUE);
 			byte[] bb = bad.toBytes();
