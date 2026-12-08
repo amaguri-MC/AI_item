@@ -5,17 +5,18 @@ import java.util.Arrays;
 /**
  * 一人称の右手で持った見た目の簡易プレビュー（MC 非依存）。契約 v6 の HeldPose を掛けた結果を、キャンバス等で見せる用。
  *
- * バニラの一人称の手の描き方をそのまま追う（透視 FOV 70°・カメラは原点から -Z を見る）:
+ * バニラの一人称の手の描き方をそのまま追う（透視・カメラは原点から -Z を見る）:
  *   ItemInHandRenderer の腕の位置 translate(0.56, -0.52, -0.72)
  *   → item/handheld の firstperson_righthand（translation [1.13, 3.2, 1.13]/16、rotation XYZ [0, -90, 25]、scale 0.68）
  *   → モデルの translate(-0.5, -0.5, -0.5) → HeldPose（絵の中心基準、反転→回転→拡大→移動。render と同じ）
  *   → 32x32 の絵（x = 画素/32、y = 1 - 画素/32、厚み 7.5/16..8.5/16）
  * バニラは物を持つと腕を描かないが、分かりやすさのため、画面右下から握る位置へ伸びる肌色の腕と拳を描く（拳の位置は HeldPose に動かされない）。
+ * 画角: 実機の画面全体ではなく「一人称の右下の手元」を切り取る。既定の持ち方の絵と拳を囲む四角（を 1.45 倍に広げた範囲）を、
+ * 出力の縦横比に関係なく枠の中央に収める（大きさ 1.5・位置ずらしでも大きくは外れない）。向き・回転方向は実機の一人称と同じ。
  */
 public final class HeldPreview {
     private HeldPreview() {}
 
-    private static final double FOV_DEG = 70.0;
     private static final int SKIN = 0xFFC89A72, SKIN_DARK = 0xFFA87C58, SKIN_LIGHT = 0xFFDDB089;
     /** 握る位置（絵のモデル座標、handheld の柄の辺り）。 */
     private static final double GRIP_X = 0.22, GRIP_Y = 0.22;
@@ -29,8 +30,7 @@ public final class HeldPreview {
 
         // 腕（握る位置へ画面右下から）。握る位置は既定の持ち方で決める
         double[] grip = view(GRIP_X, GRIP_Y, 0.5, HeldPose.DEFAULT);
-        double[] elbow = {grip[0] + 0.30, grip[1] - 0.55, grip[2] - 0.05};
-        drawArm(c, elbow, grip);
+        drawArmScreen(c, grip);
 
         // アイテム: 遠い方の面（暗く）→ 近い方の面
         if (itemArgb32x32 != null) {
@@ -75,12 +75,36 @@ public final class HeldPreview {
         return new double[]{x2, y3, z3};
     }
 
+    /** 既定の絵と拳を囲む四角に対する枠の余白（大きさ 1.5・位置ずらし用）。 */
+    private static final double MARGIN = 1.45;
+    /** 切り取り範囲の中心を置く位置（枠に対する割合）。絵の見える部分が中央〜右下に来るよう少し右下へ。 */
+    private static final double ANCHOR_X = 0.62, ANCHOR_Y = 0.55;
+    /** 切り取る範囲（透視投影した面の座標 u = x/-z, v = y/-z）: 中心と一辺。既定の持ち方から一度だけ求める。 */
+    private static final double CROP_U, CROP_V, CROP_SPAN;
+    static {
+        double u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+        // 既定の絵の四隅（表と裏）と、拳の周り
+        double k = 1.0;
+        for (int i = 0; i < 8; i++) {
+            double x = 0.5 + ((i & 1) == 0 ? -0.5 : 0.5) * k, y = 0.5 + ((i & 2) == 0 ? -0.5 : 0.5) * k, z = (i & 4) == 0 ? 7.5 / 16 : 8.5 / 16;
+            double[] v = view(x, y, z, HeldPose.DEFAULT);
+            double pu = v[0] / -v[2], pv = v[1] / -v[2];
+            u0 = Math.min(u0, pu); u1 = Math.max(u1, pu); v0 = Math.min(v0, pv); v1 = Math.max(v1, pv);
+        }
+        double[] g = view(GRIP_X, GRIP_Y, 0.5, HeldPose.DEFAULT);
+        for (int i = 0; i < 4; i++) {
+            double pu = (g[0] + ((i & 1) == 0 ? -0.08 : 0.08)) / -g[2], pv = (g[1] + ((i & 2) == 0 ? -0.08 : 0.08)) / -g[2];
+            u0 = Math.min(u0, pu); u1 = Math.max(u1, pu); v0 = Math.min(v0, pv); v1 = Math.max(v1, pv);
+        }
+        CROP_U = (u0 + u1) / 2; CROP_V = (v0 + v1) / 2; CROP_SPAN = Math.max(u1 - u0, v1 - v0) * MARGIN;
+    }
+
     private static final class Ctx {
-        final int w, h; final int[] out; final double f;
-        Ctx(int w, int h, int[] out) { this.w = w; this.h = h; this.out = out; this.f = 1.0 / Math.tan(Math.toRadians(FOV_DEG / 2)); }
+        final int w, h; final int[] out; final double k;
+        Ctx(int w, int h, int[] out) { this.w = w; this.h = h; this.out = out; this.k = Math.min(w, h) / CROP_SPAN; }
         /** ビュー座標 → 画面（x 右・y 下）。カメラの後ろは NaN。 */
-        double sx(double[] v) { return v[2] >= -1e-3 ? Double.NaN : w / 2.0 + (v[0] / -v[2]) * f * h / 2.0; }
-        double sy(double[] v) { return v[2] >= -1e-3 ? Double.NaN : h / 2.0 - (v[1] / -v[2]) * f * h / 2.0; }
+        double sx(double[] v) { return v[2] >= -1e-3 ? Double.NaN : w * ANCHOR_X + (v[0] / -v[2] - CROP_U) * k; }
+        double sy(double[] v) { return v[2] >= -1e-3 ? Double.NaN : h * ANCHOR_Y - (v[1] / -v[2] - CROP_V) * k; }
     }
 
     // ---- 描画 ----
@@ -102,23 +126,16 @@ public final class HeldPreview {
         }
     }
 
-    private static void drawArm(Ctx c, double[] from, double[] to) {
-        // 腕を太さ 0.09 の四角柱として、手前の面と側面を描く
-        double r = 0.045;
-        double[][] side = {{-r, 0, r}, {r, 0, r}, {r, 0, -r}, {-r, 0, -r}};
-        int[] shades = {SKIN, SKIN_DARK, SKIN_DARK, SKIN_LIGHT};
-        // 奥の面から順に（簡易: 側面ごとに中心の深さで並べる）
-        Integer[] order = {0, 1, 2, 3};
-        double[][] quads = new double[4][];
-        double[] depth = new double[4];
-        for (int s = 0; s < 4; s++) {
-            double[] o1 = side[s], o2 = side[(s + 1) % 4];
-            double[] a = add(from, o1), b = add(from, o2), d = add(to, o1), e = add(to, o2);
-            quads[s] = new double[]{c.sx(a), c.sy(a), c.sx(b), c.sy(b), c.sx(e), c.sy(e), c.sx(d), c.sy(d)};
-            depth[s] = (a[2] + b[2] + d[2] + e[2]) / 4;
-        }
-        Arrays.sort(order, (x, y) -> Double.compare(depth[x], depth[y]));
-        for (int s : order) { double[] q = quads[s]; fillQuad(c, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], shades[s]); }
+    /** 腕: 握る位置から枠の右下の外へ伸びる、太さ一定の帯（画面上で描く。陰の側を少し暗く）。 */
+    private static void drawArmScreen(Ctx c, double[] grip) {
+        double gx = c.sx(grip), gy = c.sy(grip);
+        if (!Double.isFinite(gx) || !Double.isFinite(gy)) return;
+        double ex = c.w + 0.25 * Math.min(c.w, c.h), ey = c.h + 0.45 * Math.min(c.w, c.h);
+        double dx = ex - gx, dy = ey - gy, len = Math.hypot(dx, dy);
+        if (len < 1e-6) return;
+        double r = 0.07 * Math.min(c.w, c.h), nx = -dy / len * r, ny = dx / len * r;
+        fillQuad(c, gx - nx, gy - ny, gx, gy, ex, ey, ex - nx, ey - ny, SKIN_LIGHT);
+        fillQuad(c, gx, gy, gx + nx, gy + ny, ex + nx, ey + ny, ex, ey, SKIN_DARK);
     }
 
     private static void drawFist(Ctx c, double[] g) {

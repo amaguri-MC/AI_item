@@ -7,7 +7,7 @@ import java.io.File;
 
 /**
  * HeldPreview の見本。剣の形（左下=茶色の柄、右上=赤い切っ先、刃の左上側に黄色の目印）を
- * 既定・回転45・反転・大きさ1.5・位置ずらし の 5 通りで描き、out/held_<n>.png に書く（held_compose.py が並べる）。
+ * 既定・回転45・反転・大きさ1.5・位置ずらし の 5 通りで描き、out/held_<w>x<h>_<n>.png（96x96 と 160x90、黒背景） に書く（held_compose.py が並べる）。
  * 使い方: javac -d /tmp/hp ../../core/src/dev/pixelforge/core/*.java HeldDemo.java && java -cp /tmp/hp HeldDemo /tmp/hpout
  */
 public class HeldDemo {
@@ -22,13 +22,14 @@ public class HeldDemo {
             new HeldPose(0, false, 1.5f, 0f, 0f),
             new HeldPose(0, false, 1f, 6f, 6f),
         };
-        for (int i = 0; i < poses.length; i++) {
-            int w = 320, h = 200;
+        int[][] sizes = {{96, 96}, {160, 90}};
+        for (int[] sz : sizes) for (int i = 0; i < poses.length; i++) {
+            int w = sz[0], h = sz[1];
             int[] out = new int[w * h];
-            HeldPreview.render(sword, poses[i], w, h, 0xFF6F8FB8, out);
+            HeldPreview.render(sword, poses[i], w, h, 0xFF000000, out);
             BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
             img.setRGB(0, 0, w, h, out, 0, w);
-            ImageIO.write(img, "png", new File(dir, "held_" + i + ".png"));
+            ImageIO.write(img, "png", new File(dir, "held_" + w + "x" + h + "_" + i + ".png"));
         }
         System.out.println("wrote " + dir);
     }
