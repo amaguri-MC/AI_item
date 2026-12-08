@@ -3,6 +3,7 @@ package dev.pixelforge.canvas.client;
 import dev.pixelforge.common.OekakiPayloads;
 import dev.pixelforge.core.ArmorSkin;
 import dev.pixelforge.core.ArmorSlot;
+import dev.pixelforge.core.HeldPose;
 import dev.pixelforge.core.Palette;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +65,9 @@ final class CanvasScreen extends Screen {
 	private Place lockP;                    // 操作を始めた面（防具）
 	private int slotRowY, tabItemX, tabArmorX, tabW1, tabW2;
 	private final Armor3DView view3 = new Armor3DView();
+	private final HeldView heldView = new HeldView();
+	private int tabHeldX, tabHeldW, bgBtnX, bgBtnY;
+	private static final int[] BG_COL = {0, 0xFFFFFFFF, 0xFF141414, 0xFF808080, 0xFF3DAA4E, 0xFF3A6FD8};
 	private boolean rotating;
 	private int vx, vy, V, ctlY;
 	private final int[] ctlX = new int[5], ctlW = new int[5];   // 0=3D 1=展開図 2=正面に戻す 3=マネキン 4=パーツを離す/くっつける
@@ -144,6 +148,7 @@ final class CanvasScreen extends Screen {
 	public void removed() {
 		cancelStroke();
 		view3.close();   // DynamicTexture を必ず解放
+		heldView.close();
 	}
 
 	private void click() {
@@ -400,12 +405,18 @@ final class CanvasScreen extends Screen {
 		g.text(f, t("oekaki.canvas.mode.item"), tabItemX, 9, am ? MUTED : INK, false);
 		g.text(f, t("oekaki.canvas.mode.armor"), tabArmorX, 9, am ? INK : MUTED, false);
 		g.fill(am ? tabArmorX : tabItemX, 17, (am ? tabArmorX + tabW2 : tabItemX + tabW1), 19, PINK);
-		if (width >= 560) g.text(f, t("oekaki.canvas.subtitle"), tabArmorX + tabW2 + 14, 9, MUTED, false);
+		tabHeldX = tabArmorX + tabW2 + 14;
+		tabHeldW = f.width(t("oekaki.canvas.held.tab"));
+		if (!am) {   // 「持ち方」（アイテムのみ）
+			g.text(f, t("oekaki.canvas.held.tab"), tabHeldX, 9, draft.heldOpen ? INK : MUTED, false);
+			if (draft.heldOpen) g.fill(tabHeldX, 17, tabHeldX + tabHeldW, 19, PINK);
+		}
+		if (width >= 560) g.text(f, t("oekaki.canvas.subtitle"), tabHeldX + tabHeldW + 14, 9, MUTED, false);
 		g.fill(8, 19, width - 8, 20, INK);
 
 		drawCanvas(g, mx, my);
 		drawTools(g, f, mx, my);
-		drawColors(g, f, mx, my, partial);
+		if (heldPanel()) drawHeldPanel(g, f, mx, my); else drawColors(g, f, mx, my, partial);
 		drawPreview(g, f);
 		drawRight(g, f, mx, my, partial);
 		drawFooter(g, f);
@@ -450,7 +461,7 @@ final class CanvasScreen extends Screen {
 		int hover = rotating ? -1 : view3.pickAt(mx, my, vx, vy, V);
 		if (hover >= 0 && !draft.cur().ok(hover & 127, hover >> 7)) hover = -1;
 		view3.sync(draft.slot(), V, draft.cur().px, draft.yaw, draft.pitch, draft.zoom, draft.body, draft.apart && apartOk(), hover);
-		g.fill(vx, vy, vx + V, vy + V, 0xFFFFFBEF);
+		drawBg(g, vx, vy, V, V, 8);
 		view3.draw(g, vx, vy, V);
 		g.fill(vx - 1, vy - 1, vx + V + 1, vy, INK);
 		g.fill(vx - 1, vy + V, vx + V + 1, vy + V + 1, INK);
@@ -469,11 +480,7 @@ final class CanvasScreen extends Screen {
 			if (f.width(lab) > w * z + 3) lab = fc.side();
 			g.text(f, lab, x0, y0 - 10, hover == p ? INK : MUTED, false);
 			// 市松（透明）
-			g.fill(x0, y0, x0 + w * z, y0 + h * z, CHECK_A);
-			int blk = z >= 3 ? 1 : 2;
-			for (int ty = 0; ty < h; ty++)
-				for (int tx = 0; tx < w; tx++)
-					if (((tx / blk) + (ty / blk)) % 2 == 1) g.fill(x0 + tx * z, y0 + ty * z, x0 + tx * z + z, y0 + ty * z + z, CHECK_B);
+			drawBg(g, x0, y0, w * z, h * z, (z >= 3 ? 1 : 2) * z);
 			// 絵
 			for (int ty = 0; ty < h; ty++) {
 				int tx = 0;
@@ -488,8 +495,8 @@ final class CanvasScreen extends Screen {
 			}
 			// 格子線
 			if (z >= 4) {
-				for (int i = 1; i < w; i++) g.fill(x0 + i * z, y0, x0 + i * z + 1, y0 + h * z, 0x22000000);
-				for (int i = 1; i < h; i++) g.fill(x0, y0 + i * z, x0 + w * z, y0 + i * z + 1, 0x22000000);
+				for (int i = 1; i < w; i++) g.fill(x0 + i * z, y0, x0 + i * z + 1, y0 + h * z, gridCol());
+				for (int i = 1; i < h; i++) g.fill(x0, y0 + i * z, x0 + w * z, y0 + i * z + 1, gridCol());
 			}
 			// 面の枠
 			g.fill(x0 - 1, y0 - 1, x0 + w * z + 1, y0, INK);
@@ -520,9 +527,7 @@ final class CanvasScreen extends Screen {
 
 	private void drawItemCanvas(GuiGraphicsExtractor g, int mx, int my) {
 		// 市松模様（透明）
-		g.fill(cx, cy, cx + S, cy + S, CHECK_A);
-		for (int y = 0; y < 32; y++)
-			for (int x = (y & 1); x < 32; x += 2) g.fill(cx + x * cs, cy + y * cs, cx + x * cs + cs, cy + y * cs + cs, CHECK_B);
+		drawBg(g, cx, cy, S, S, cs);
 		// 絵
 		for (int y = 0; y < 32; y++) {
 			int x = 0;
@@ -548,7 +553,7 @@ final class CanvasScreen extends Screen {
 		// 格子線（細く。8マスごとに少し濃く）
 		if (cs >= 4) {
 			for (int i = 0; i <= 32; i++) {
-				int col = i % 8 == 0 ? 0x66786490 : 0x22000000;
+				int col = i % 8 == 0 ? 0x66786490 : gridCol();
 				g.fill(cx + i * cs, cy, cx + i * cs + 1, cy + S, col);
 				g.fill(cx, cy + i * cs, cx + S, cy + i * cs + 1, col);
 			}
@@ -575,6 +580,28 @@ final class CanvasScreen extends Screen {
 	private int cellX(double mx) { return (int) Math.floor((mx - cx) / cs); }
 	private int cellY(double my) { return (int) Math.floor((my - cy) / cs); }
 	private static int clampCell(int v) { return Math.max(0, Math.min(31, v)); }
+
+	// ------------------------------------------------------------------ 背景色（見た目だけ）
+
+	private int gridCol() { return draft.bg == 2 || draft.bg == 5 ? 0x33FFFFFF : 0x22000000; }
+
+	/** 背景（市松 or 単色）を塗る。block は市松1マスの大きさ（原点から数える）。 */
+	private void drawBg(GuiGraphicsExtractor g, int x, int y, int w, int h, int block) {
+		if (draft.bg != 0) { g.fill(x, y, x + w, y + h, BG_COL[draft.bg]); return; }
+		g.fill(x, y, x + w, y + h, CHECK_A);
+		block = Math.max(1, block);
+		for (int by = 0; by * block < h; by++)
+			for (int bx = (by & 1); bx * block < w; bx += 2)
+				g.fill(x + bx * block, y + by * block, x + Math.min(w, bx * block + block), y + Math.min(h, by * block + block), CHECK_B);
+	}
+
+	/** プレビュー見出しの右に置く小さな背景切替ボタン（今の背景を見本にして、押すと順に切り替わる）。 */
+	private void drawBgButton(GuiGraphicsExtractor g, Font f) {
+		bgBtnX = lx + lw - 12;
+		bgBtnY = prevY;
+		g.fill(bgBtnX - 1, bgBtnY - 1, bgBtnX + 10, bgBtnY + 10, INK);
+		drawBg(g, bgBtnX, bgBtnY, 9, 9, 3);
+	}
 
 	private void section(GuiGraphicsExtractor g, Font f, String label, int x, int y) {
 		g.text(f, label, x, y, MUTED, false);
@@ -704,13 +731,14 @@ final class CanvasScreen extends Screen {
 	/** 防具の小さなプレビュー: 正面と背面の平面合成（1テクセル = GUI の 1px）。 */
 	private void drawArmorPreview(GuiGraphicsExtractor g, Font f) {
 		section(g, f, t("oekaki.canvas.preview.armor"), lx, prevY);
+		drawBgButton(g, f);
 		int x = lx + 1, y = prevY + 11;
 		for (String side : new String[] {"前", "後"}) {
 			List<ArmorSlot.Face> faces = previewFaces(draft.slot(), side);
 			int total = 0, hh = 0;
 			for (ArmorSlot.Face fc : faces) { total += fc.w(); hh = Math.max(hh, fc.h()); }
 			g.fill(x - 1, y - 1, x + total + 1, y + hh + 1, RULE);
-			g.fill(x, y, x + total, y + hh, CHECK_B);
+			drawBg(g, x, y, total, hh, 4);
 			int fx = x;
 			for (ArmorSlot.Face fc : faces) {
 				for (int ty = 0; ty < fc.h(); ty++) {
@@ -736,9 +764,10 @@ final class CanvasScreen extends Screen {
 		String label = t("oekaki.canvas.preview");
 		if (f.width(label) > lw) label = t("oekaki.canvas.preview.short");
 		section(g, f, label, lx, prevY);
+		drawBgButton(g, f);
 		int px = lx + 1, py = prevY + 11;
 		g.fill(px - 1, py - 1, px + 33, py + 33, RULE);
-		g.fill(px, py, px + 32, py + 32, CHECK_B);
+		drawBg(g, px, py, 32, 32, 4);
 		for (int y = 0; y < 32; y++) {
 			int x = 0;
 			while (x < 32) {
@@ -775,6 +804,93 @@ final class CanvasScreen extends Screen {
 	}
 
 	private void drawRight(GuiGraphicsExtractor g, Font f, int mx, int my, float partial) {
+		boolean held = heldPanel();
+		hintBox.visible = !held;
+		hintBox.active = !held;
+		if (held) hexBox.visible = false;
+		if (!held) drawHint(g, f, mx, my, partial);
+		drawSubmit(g, f, mx, my);
+	}
+
+	// ------------------------------------------------------------------ 手に持った時（持ち方）
+
+	private boolean heldPanel() { return !draft.armorMode && draft.heldOpen; }
+
+	private record HBtn(String label, int action, int x, int y, int w) {}
+
+	/** 調整ボタンを右列の幅で折り返しながら並べる。action -1 = 文字だけ。 */
+	private List<HBtn> heldButtons(int startY) {
+		Font f = font;
+		String[][] rows = {
+			{"rotl", "0", "rotr", "1", "flip", "2"},
+			{"scale", "-1", "−", "3", "＋", "4", "%v", "-1"},
+			{"pos", "-1", "left", "5", "right", "6", "up", "7", "down", "8"},
+			{"reset", "9", "apply", "10"},
+		};
+		List<HBtn> out = new ArrayList<>();
+		int y = startY;
+		for (String[] row : rows) {
+			int x = rx;
+			for (int i = 0; i < row.length; i += 2) {
+				String key = row[i];
+				String label = key.equals("−") || key.equals("＋") ? key
+					: key.equals("%v") ? String.format("%.1f", draft.pose.scale()) : t("oekaki.canvas.held." + key);
+				int w = f.width(label);
+				if (x > rx && x + w > rx + rw) { x = rx; y += 12; }
+				out.add(new HBtn(label, Integer.parseInt(row[i + 1]), x, y, w));
+				x += w + 8;
+			}
+			y += 12;
+		}
+		return out;
+	}
+
+	private void drawHeldPanel(GuiGraphicsExtractor g, Font f, int mx, int my) {
+		hexBox.visible = false;
+		hexBox.active = false;
+		section(g, f, t("oekaki.canvas.held.title"), rx, palY);
+		int hs = height < 300 ? 48 : 64;
+		int px = rx, py = palY + 11;
+		int bg = draft.bg == 0 ? 0 : BG_COL[draft.bg];
+		g.fill(px - 1, py - 1, px + hs + 1, py + hs + 1, RULE);
+		drawBg(g, px, py, hs, hs, 8);
+		heldView.sync(draft.item.px, draft.pose, bg, hs, hs);
+		heldView.draw(g, px, py);
+		for (HBtn b : heldButtons(py + hs + 4)) {
+			boolean click = b.action() >= 0;
+			boolean hov = click && mx >= b.x() - 1 && mx < b.x() + b.w() + 1 && my >= b.y() - 1 && my < b.y() + 10;
+			g.text(f, b.label(), b.x(), b.y(), !click ? MUTED : hov ? PINK : INK, false);
+			if (click) g.fill(b.x(), b.y() + 9, b.x() + b.w(), b.y() + 10, hov ? PINK : RULE);
+		}
+	}
+
+	private void heldAction(int a) {
+		HeldPose p = draft.pose;
+		click();
+		switch (a) {
+			case 0 -> { int r = p.rot() - 15; if (r < -180) r += 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy()); }
+			case 1 -> { int r = p.rot() + 15; if (r > 180) r -= 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy()); }
+			case 2 -> draft.pose = new HeldPose(p.rot(), !p.flip(), p.scale(), p.dx(), p.dy());
+			case 3 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() - 0.1f) * 10) / 10f, p.dx(), p.dy());
+			case 4 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() + 0.1f) * 10) / 10f, p.dx(), p.dy());
+			case 5 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx() - 1, p.dy());
+			case 6 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx() + 1, p.dy());
+			case 7 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy() + 1);
+			case 8 -> draft.pose = new HeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy() - 1);
+			case 9 -> draft.pose = HeldPose.DEFAULT;
+			default -> {   // いま手に持っているアイテムに反映
+				sendPose(true);
+				say(t("oekaki.canvas.held.applied"));
+			}
+		}
+	}
+
+	private void sendPose(boolean applyToHeld) {
+		HeldPose p = draft.pose;
+		ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy(), applyToHeld));
+	}
+
+	private void drawHint(GuiGraphicsExtractor g, Font f, int mx, int my, float partial) {
 		// 名前ヒント（細い下線だけ）
 		section(g, f, t("oekaki.canvas.hint"), rx, hintY);
 		int ey = hintY + 11;
@@ -786,7 +902,9 @@ final class CanvasScreen extends Screen {
 		g.fill(rx, ey + 13, rx + rw, ey + 14, hintBox.isFocused() ? PINK : INK);
 		String cnt = draft.hint.length() + "/" + CanvasDraft.HINT_MAX;
 		g.text(f, cnt, rx + rw - f.width(cnt), hintY, FAINT, false);
+	}
 
+	private void drawSubmit(GuiGraphicsExtractor g, Font f, int mx, int my) {
 		// 完成！ボタン
 		boolean can = !draft.isEmpty();
 		boolean hover = can && mx >= rx && mx < rx + rw && my >= btnY && my < btnY + btnH;
@@ -854,9 +972,20 @@ final class CanvasScreen extends Screen {
 				}
 			}
 		}
+		if (b == 0 && mx >= bgBtnX - 1 && mx < bgBtnX + 10 && my >= bgBtnY - 1 && my < bgBtnY + 10) {   // 背景色の切替
+			click();
+			draft.bg = (draft.bg + 1) % BG_COL.length;
+			return true;
+		}
+		if (b == 0 && heldPanel()) {
+			int hs = height < 300 ? 48 : 64;
+			for (HBtn hb : heldButtons(palY + 11 + hs + 4))
+				if (hb.action() >= 0 && mx >= hb.x() - 1 && mx < hb.x() + hb.w() + 1 && my >= hb.y() - 1 && my < hb.y() + 10) { heldAction(hb.action()); return true; }
+		}
 		if (b == 0 && my < 19) {   // ヘッダーの「アイテム / 防具」
 			if (mx >= tabItemX - 3 && mx < tabItemX + tabW1 + 3) { setArmorMode(false); return true; }
 			if (mx >= tabArmorX - 3 && mx < tabArmorX + tabW2 + 3) { setArmorMode(true); return true; }
+			if (!draft.armorMode && mx >= tabHeldX - 3 && mx < tabHeldX + tabHeldW + 3) { click(); draft.heldOpen = !draft.heldOpen; return true; }
 		}
 		if (b == 0 && draft.armorMode && my >= slotRowY - 1 && my < slotRowY + 12 && mx >= cx && mx < cx + aw) {
 			int i = Math.min(3, (int) ((mx - cx) / (aw / 4)));
@@ -877,6 +1006,7 @@ final class CanvasScreen extends Screen {
 				}
 				return true;
 			}
+			if (heldPanel()) return super.mouseClicked(e, dbl);
 			if (modeToggle && my >= modeY - 1 && my < modeY + 12 && mx >= rx && mx < rx + rw) {
 				int boundary = rx + font.width(t("oekaki.canvas.mode.dye")) + 6;
 				click();
@@ -1037,7 +1167,7 @@ final class CanvasScreen extends Screen {
 		lastMouseY = (int) e.y();
 		if (rotating) {
 			draft.yaw += dx * 0.8;
-			draft.pitch = Math.max(-80, Math.min(80, draft.pitch - dy * 0.8));   // 上下は ±80 度で止める
+			draft.pitch = Math.max(-80, Math.min(80, draft.pitch + dy * 0.8));   // 上下は ±80 度で止める（縦の向きは直感に合わせて反転）
 			return true;
 		}
 		if (is3d() && dragButton >= 0 && (draft.tool == TOOL_PEN || draft.tool == TOOL_ERASER)) {
@@ -1132,6 +1262,7 @@ final class CanvasScreen extends Screen {
 		boolean rgb = creative && !draft.allDyes();
 		byte[] dye = rgb ? null : draft.toDyeBytes();
 		int[] argb = rgb ? draft.toOpaqueArgb() : null;
+		sendPose(false);   // 持ち方を先に送る（既定のままでも送る）。描きかけを消す前に
 		draft.takeForSubmit();   // 描きかけは消える（鑑定に失敗したら戻る）
 		if (rgb) ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawingRgb(argb, hint));
 		else ClientPlayNetworking.send(new OekakiPayloads.SubmitDrawing(dye, hint));

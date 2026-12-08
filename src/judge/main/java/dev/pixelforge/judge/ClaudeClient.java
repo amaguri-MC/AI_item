@@ -28,7 +28,9 @@ public final class ClaudeClient {
 	public static final int SCALE = 8, ARMOR_SCALE = 4, MAX_TOKENS = 600;
 
 	/** 鑑定結果。fallback=true ならローカル判定。 */
-	public record JudgeResult(ItemSpec spec, boolean fallback) {}
+	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) {
+		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null); }
+	}
 
 	private final JudgeConfig config;
 	private final URI endpoint;
@@ -92,12 +94,22 @@ public final class ClaudeClient {
 				.orTimeout(timeoutSec + 5L, TimeUnit.SECONDS)
 				.thenApply(res -> {
 					if (res.statusCode() != 200) throw new IllegalStateException("HTTP " + res.statusCode());
-					return new JudgeResult(Balance.clamp(fix.apply(ItemSpecJson.parse(extractText(res.body())))), false);
+					String text = extractText(res.body());
+					return build(fix.apply(ItemSpecJson.parse(text)), Scoring.parseScores(text), config.weights());
 				})
 				.exceptionally(e -> new JudgeResult(localJudge.get(), true));
 		} catch (RuntimeException e) {
 			return CompletableFuture.completedFuture(new JudgeResult(localJudge.get(), true));
 		}
+	}
+
+	/** scores があれば重み付き平均で quality を決め（返答の quality より優先）、ランクで丸める。 */
+	static JudgeResult build(ItemSpec spec, Scoring.Scores scores, Scoring.Weights weights) {
+		if (scores != null) {
+			spec = new ItemSpec(spec.kind(), spec.name(), spec.description(), spec.damage(), spec.attackSpeed(), spec.durability(),
+				spec.cooldownTicks(), spec.effects(), Scoring.quality(scores, weights));
+		}
+		return new JudgeResult(Balance.clamp(spec), false, scores);
 	}
 
 	/** Messages API の返答から text ブロックを連結して取り出す。 */
@@ -149,7 +161,7 @@ public final class ClaudeClient {
 	public static String systemPrompt(boolean armor) {
 		StringBuilder rt = new StringBuilder();
 		for (Rank r : Rank.values()) {
-			rt.append("- ").append(r.name()).append("ランク（").append(r.label()).append("）: damage ").append(r.damageCap())
+			rt.append("- ").append(r.name()).append(": damage ").append(r.damageCap())
 				.append(" 以下、効果は最大 ").append(r.maxEffects()).append(" 個、各 power ").append(r.maxPower())
 				.append(" 以下、予算 ").append(r.budget()).append("\n");
 		}
@@ -158,25 +170,26 @@ public final class ClaudeClient {
 
 			方針:
 			- 絵に描かれた物をそのまま解釈する（剣の絵なら剣、りんごの絵なら食べ物、盾の絵なら盾）。面白く、遊び心のある名前と効果にする。
-			- name と description は日本語。name は2〜12文字、description は40字以内。
+			- name と description は日本語。name は2〜12文字、description は40字以内。ランクの呼び名は書かない。
 			- 返答は JSON オブジェクトだけ。前置き・説明・コードブロック(```)は書かない。
 
 			JSON の形:
-			{"kind":"MELEE","name":"炎の剣","description":"...","quality":55,"damage":7,"attackSpeed":1.6,"durability":250,"cooldownTicks":0,"effects":[{"type":"FIRE","power":2}]}
+			{"kind":"MELEE","name":"炎の剣","description":"...","scores":{"form":60,"coloring":50,"detail":40},"damage":7,"attackSpeed":1.6,"durability":250,"cooldownTicks":0,"effects":[{"type":"FIRE","power":2}]}
 
 			kind（ちょうど1つ）:
 			- MELEE 近接武器 / TOOL つるはし・斧など採掘道具 / RANGED 右クリックで弾を撃つ（弓・杖・銃など）/ THROWABLE 投げると消費 / FOOD 食べ物 / CHARM 持つだけで効く、または右クリックで発動（指輪・お札・宝石など）/ SHIELD 盾
 
-			quality（整数 0〜100）: 絵の上手さの採点。次の3つで評価する。
-			- 書き込みの細かさ（線の整理・ディテール）
-			- 彩色（陰影の段数・色のまとまり・ハイライト）
-			- 形の分かりやすさ（何を描いたか一目で分かるか）
-			採点は厳しめにする。ふつうの丁寧な絵で40前後、プロ級の陰影とディテールがあれば90以上。雑な線・ベタ塗りだけ・ノイズ・何を描いたか分からない絵は20未満。
+			scores（各 整数 0〜100）: 絵の上手さを3つの観点で別々に採点する。サーバーが重み付き平均で最終点を出す。
+			- form（形）: シルエットだけで何を描いたか分かるか。輪郭のまとまり、特徴のとらえ方、比率。
+			- coloring（彩色）: 明・中・暗の段の付け方、光の向きの一貫性、色のまとまり（色相の統一感）、ハイライト。
+			- detail（書き込み）: 線の整理（ギザギザや消し残しが無い）、模様、質感、細部の描き込み。
+			採点は各項目とも厳しめにする。ふつうの丁寧な絵で40前後、プロ級の陰影とディテールで90以上、雑な線・ベタ塗り・ノイズ・何を描いたか分からない絵は20未満。
+			重要: 大きさ・塗った面積・色の数そのものは点にしない。色が多くてもまとまりが無ければ coloring は低い。少ない色でも陰影とまとまりがあれば coloring は高い。大きくてもベタ塗りなら detail は低い。小さくても形が明快なら form は高い。
 
-			ランク（quality から決まる）: D は 0〜19、C は 20〜44、B は 45〜69、A は 70〜89、S は 90〜100。
+			最終点からランク D〜S が決まる。ランクごとの上限は次のとおり:
 			""" + rt + """
 
-			スペックは quality に見合う範囲で提案する（ランクの上限を超えた分はサーバーが丸める）。
+			スペックは絵の上手さに見合う範囲で提案する（ランクの上限を超えた分はサーバーが丸める）。
 			stats の範囲: damage 0〜12（整数）、attackSpeed 0.5〜2.5、durability 1〜2000（THROWABLE と FOOD は 1）、cooldownTicks 0〜200（CHARM は最低100）。
 
 			effects は最大3個（同じ type は重ねない）。{"type":..., "power":1〜3}。type 一覧:
@@ -186,7 +199,7 @@ public final class ClaudeClient {
 			""" + (armor ? """
 
 			【防具モード】送られた画像は、Minecraft の防具テクスチャ（頭・胴・脚・足のどれか）の展開図です。面の外と面どうしの隙間は暗いグレー、面の中の薄いグレーの市松模様は何も描かれていない場所です。
-			- kind は必ず "ARMOR"、damage は必ず 0。防具としての見た目（模様・色使い・ディテール・全体のまとまり）で quality を採点する。
+			- kind は必ず "ARMOR"、damage は必ず 0。防具としての見た目（模様・色使い・ディテール・全体のまとまり）で scores を採点する。
 			- effects は着ている間の自分への効果（RESISTANCE・REGEN・SPEED・JUMP・NIGHT_VISION・WATER_BREATHING など）と、殴ってきた相手への反撃の効果（FIRE・FREEZE・POISON など）から選ぶ。
 			- name は「炎の兜」「氷の鎧」のように、色や模様と部位の言葉を組み合わせた日本語にする。
 			""" : "");

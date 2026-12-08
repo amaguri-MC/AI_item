@@ -42,6 +42,13 @@ public final class OekakiComponents {
 					buf.readVarIntArray(256), buf.readByteArray(dev.pixelforge.core.ArmorSkin.W * dev.pixelforge.core.ArmorSkin.H))))
 			.build());
 
+	/** 手に持った時の見た目の調整（HeldPose）。無ければ調整なし。防具には付かない。 */
+	public static final DataComponentType<dev.pixelforge.core.HeldPose> HELD_POSE = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("held_pose"), DataComponentType.<dev.pixelforge.core.HeldPose>builder()
+			.persistent(Codec.STRING.xmap(dev.pixelforge.core.HeldPose::decode, dev.pixelforge.core.HeldPose::encode))
+			.networkSynchronized(ByteBufCodecs.STRING_UTF8.map(dev.pixelforge.core.HeldPose::decode, dev.pixelforge.core.HeldPose::encode))
+			.build());
+
 	/** 保存形式: "SLOT;色の表(8桁16進の連続);番号(2桁16進の連続)"。 */
 	public static String skinToString(dev.pixelforge.core.ArmorSkin k) {
 		return k.slot().name() + ";" + argbToHex(k.palette()) + ";" + toHex(k.indices());

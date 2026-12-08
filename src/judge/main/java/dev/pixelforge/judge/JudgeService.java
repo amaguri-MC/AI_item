@@ -2,6 +2,8 @@ package dev.pixelforge.judge;
 
 import dev.pixelforge.common.OekakiIds;
 import dev.pixelforge.common.OekakiPayloads.JudgeStatus;
+import dev.pixelforge.common.OekakiComponents;
+import dev.pixelforge.common.OekakiPayloads.SetHeldPose;
 import dev.pixelforge.common.OekakiPayloads.SubmitArmor;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawing;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawingRgb;
@@ -9,10 +11,13 @@ import dev.pixelforge.colors.ColorUnlocks;
 import dev.pixelforge.core.ArmorSkin;
 import dev.pixelforge.core.ArmorSlot;
 import dev.pixelforge.core.Drawing;
+import dev.pixelforge.core.HeldPose;
 import dev.pixelforge.core.Palette;
 import dev.pixelforge.core.ItemSpec;
 import dev.pixelforge.item.DrawnItemFactory;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -38,6 +43,13 @@ final class JudgeService {
 	private static final Map<UUID, Job> BUSY = new HashMap<>();
 	private static final Map<UUID, Long> LAST_ACCEPTED = new HashMap<>();
 
+	/** /oekaki debug on の OP（メモリのみ）。 */
+	static final Set<UUID> DEBUG = new HashSet<>();
+	/** 次の完成品に付ける持ち方（既定なら入れない）。 */
+	private static final Map<UUID, HeldPose> NEXT_POSE = new HashMap<>();
+	private static final Map<UUID, Integer> LAST_POSE_TICK = new HashMap<>();
+	private static final int POSE_COOLDOWN_TICKS = 4;
+
 	static JudgeConfig config;
 	static ClaudeClient client;
 
@@ -48,11 +60,35 @@ final class JudgeService {
 
 	static void onDisconnect(ServerPlayer p) {
 		BUSY.remove(p.getUUID()); // 鑑定中なら結果は捨てられる
+		NEXT_POSE.remove(p.getUUID());
+		LAST_POSE_TICK.remove(p.getUUID());
+		DEBUG.remove(p.getUUID());
 	}
 
 	static void onStopped() {
 		BUSY.clear();
 		LAST_ACCEPTED.clear();
+		NEXT_POSE.clear();
+		LAST_POSE_TICK.clear();
+		DEBUG.clear();
+	}
+
+	/** 持ち方の設定。applyToHeld=false なら次の完成品用に覚え、true ならメインハンドの描いたアイテム（防具以外）に付け直す。 */
+	static void onSetHeldPose(ServerPlayer p, SetHeldPose payload) {
+		UUID id = p.getUUID();
+		HeldPose pose = payload.pose();
+		if (!payload.applyToHeld()) {
+			if (pose.isDefault()) NEXT_POSE.remove(id); else NEXT_POSE.put(id, pose);
+			return;
+		}
+		int tick = p.level().getServer().getTickCount();
+		Integer last = LAST_POSE_TICK.get(id);
+		if (last != null && tick - last < POSE_COOLDOWN_TICKS && tick >= last) return;
+		LAST_POSE_TICK.put(id, tick);
+		ItemStack s = p.getMainHandItem();
+		if (s.isEmpty() || s.get(OekakiComponents.DRAWING) == null || s.get(OekakiComponents.ARMOR_SKIN) != null) return;
+		if (pose.isDefault()) s.remove(OekakiComponents.HELD_POSE); else s.set(OekakiComponents.HELD_POSE, pose);
+		p.getInventory().setChanged();
 	}
 
 	static void onSubmit(ServerPlayer p, SubmitDrawing payload) {
@@ -117,7 +153,7 @@ final class JudgeService {
 		ArmorSkin skin = ArmorSkin.decode(slots[payload.slot()], pal.clone(), idx.clone());
 		start(p, creative, payload.hint(),
 			() -> client.judgeArmorAsync(skin, payload.hint() == null ? "" : payload.hint()),
-			(spec, author) -> DrawnItemFactory.createArmor(spec, skin, author));
+			(spec, author) -> DrawnItemFactory.createArmor(spec, skin, author), true);
 	}
 
 	/** 同時実行・連投の検査。通れば true。 */
@@ -138,6 +174,10 @@ final class JudgeService {
 	private interface Maker { ItemStack make(ItemSpec spec, String author); }
 
 	private static void start(ServerPlayer p, boolean creative, String hint, Judge judge, Maker maker) {
+		start(p, creative, hint, judge, maker, false);
+	}
+
+	private static void start(ServerPlayer p, boolean creative, String hint, Judge judge, Maker maker, boolean armor) {
 		MinecraftServer server = p.level().getServer();
 		UUID id = p.getUUID();
 		// 用紙（鑑定前に消費）
@@ -151,14 +191,14 @@ final class JudgeService {
 		String author = p.getName().getString();
 		judge.run().whenComplete((res, err) -> server.execute(() -> {
 			try {
-				finish(server, id, job, creative, maker, author, res, err);
+				finish(server, id, job, creative, armor, maker, author, res, err);
 			} catch (RuntimeException e) {
 				LOG.warn("judge finish failed: {}", e.toString());
 			}
 		}));
 	}
 
-	private static void finish(MinecraftServer server, UUID id, Job job, boolean creative, Maker maker, String author,
+	private static void finish(MinecraftServer server, UUID id, Job job, boolean creative, boolean armor, Maker maker, String author,
 							   ClaudeClient.JudgeResult res, Throwable err) {
 		if (BUSY.get(id) != job) return; // 抜けた（または状態が消えた）ので捨てる
 		BUSY.remove(id);
@@ -179,6 +219,10 @@ final class JudgeService {
 			fail(p, "アイテムを作れなかったよ。用紙は返したから、もう一度どうぞ");
 			return;
 		}
+		if (!armor) {
+			HeldPose pose = NEXT_POSE.get(id);
+			if (pose != null && !pose.isDefault()) stack.set(OekakiComponents.HELD_POSE, pose);
+		}
 		p.getInventory().placeItemBackInInventory(stack); // 満杯なら足元に落ちる
 		String rank = spec.rank().name();
 		LOG.info("judged: quality={} rank={} fallback={}", spec.quality(), rank, res.fallback());
@@ -186,6 +230,13 @@ final class JudgeService {
 		send(p, JudgeStatus.DONE, done);
 		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.done", rank, spec.name()));
 		if (res.fallback()) p.sendSystemMessage(Component.translatable("oekaki.judge.chat.fallback"));
+		if (DEBUG.contains(id)) { // debug ON の OP 本人にだけ内訳を見せる
+			ClaudeClient.JudgeResult r = res;
+			String detail = r.fallback() ? "ローカル判定"
+				: r.scores() == null ? "AIの総合点のみ"
+				: "形 " + r.scores().form() + "・彩色 " + r.scores().coloring() + "・書き込み " + r.scores().detail();
+			p.sendSystemMessage(Component.literal(detail + " → " + spec.quality() + "（" + rank + "）"));
+		}
 	}
 
 	private static Item paperItem() {

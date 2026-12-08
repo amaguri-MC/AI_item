@@ -44,6 +44,18 @@ public final class OekakiPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/** C2S（canvas 担当が送る / judge 担当が受ける）: 手に持った時の調整。
+	 *  applyToHeld=false: 次に完成するアイテムに付ける（完成ボタンの直前に送る）。
+	 *  applyToHeld=true: いまメインハンドに持っている描いたアイテム（防具以外）に付け直す。 */
+	public record SetHeldPose(int rot, boolean flip, float scale, float dx, float dy, boolean applyToHeld) implements CustomPacketPayload {
+		public static final Type<SetHeldPose> TYPE = new Type<>(Oekaki.id("set_held_pose"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, SetHeldPose> CODEC = StreamCodec.of(
+			(buf, p) -> { buf.writeVarInt(p.rot); buf.writeBoolean(p.flip); buf.writeFloat(p.scale); buf.writeFloat(p.dx); buf.writeFloat(p.dy); buf.writeBoolean(p.applyToHeld); },
+			buf -> new SetHeldPose(buf.readVarInt(), buf.readBoolean(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readBoolean()));
+		public dev.pixelforge.core.HeldPose pose() { return new dev.pixelforge.core.HeldPose(rot, flip, scale, dx, dy); }
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	/** S2C（judge 担当が送る / canvas 担当が受けて画面右上などに出す）: 鑑定の状況。state: 0=鑑定中 1=完成 2=失敗。text は日本語。 */
 	public record JudgeStatus(int state, String text) implements CustomPacketPayload {
 		public static final int JUDGING = 0, DONE = 1, FAILED = 2;
@@ -60,6 +72,7 @@ public final class OekakiPayloads {
 		PayloadTypeRegistry.clientboundPlay().register(JudgeStatus.TYPE, JudgeStatus.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SubmitDrawingRgb.TYPE, SubmitDrawingRgb.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SubmitArmor.TYPE, SubmitArmor.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(SetHeldPose.TYPE, SetHeldPose.CODEC);
 	}
 
 	private OekakiPayloads() {}

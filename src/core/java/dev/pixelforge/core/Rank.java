@@ -17,11 +17,21 @@ public enum Rank {
     }
 
     /** 0-19 D / 20-44 C / 45-69 B / 70-89 A / 90-100 S（範囲外は丸める）。 */
+    /** ランクの境目（C/B/A/S になる最低点）。サーバーが設定ファイルから setThresholds で変える。 */
+    private static volatile int[] thresholds = {20, 45, 70, 90};
+
+    public static void setThresholds(int c, int b, int a, int s) {
+        if (0 < c && c < b && b < a && a < s && s <= 100) thresholds = new int[] {c, b, a, s};
+    }
+
+    public static int[] thresholds() { return thresholds.clone(); }
+
     public static Rank of(int quality) {
-        if (quality >= 90) return S;
-        if (quality >= 70) return A;
-        if (quality >= 45) return B;
-        if (quality >= 20) return C;
+        int[] t = thresholds;
+        if (quality >= t[3]) return S;
+        if (quality >= t[2]) return A;
+        if (quality >= t[1]) return B;
+        if (quality >= t[0]) return C;
         return D;
     }
 

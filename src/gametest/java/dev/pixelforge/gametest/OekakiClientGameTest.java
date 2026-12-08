@@ -143,6 +143,17 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			});
 			context.waitTicks(20);
 			context.takeScreenshot("06_hotbar_firstperson");
+			// 持ち方の調整（回転45・反転・1.5倍・右上へ）を手のアイテムに反映 → 一人称で撮る
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(45, true, 1.5f, 3f, 3f, true)));
+			context.waitTicks(20);
+			String pose = server.computeOnServer(s -> {
+				ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem();
+				return String.valueOf(st.get(OekakiComponents.HELD_POSE));
+			});
+			log("held pose: %s", pose);
+			context.takeScreenshot("06b_pose_firstperson");
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, true)));
+			context.waitTicks(10);
 			server.runCommand("execute as @p run item replace entity @s weapon.offhand with minecraft:diamond_sword");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
 			context.waitTicks(10);

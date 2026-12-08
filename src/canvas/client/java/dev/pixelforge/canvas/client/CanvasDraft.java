@@ -1,6 +1,7 @@
 package dev.pixelforge.canvas.client;
 
 import dev.pixelforge.core.ArmorSlot;
+import dev.pixelforge.core.HeldPose;
 import dev.pixelforge.core.Palette;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ final class CanvasDraft {
 	/** 画面を閉じても残る唯一の描きかけ。 */
 	static final CanvasDraft CURRENT = new CanvasDraft();
 	private static String pendingHint = "";
+	private static HeldPose pendingPose;
 
 	/** 1枚の絵（アイテム or 防具の1部位）。元に戻す/やり直しも層ごと。 */
 	static final class Layer {
@@ -139,6 +141,9 @@ final class CanvasDraft {
 	boolean armorMode = false;
 	boolean view3d = true;               // 防具は既定で3D表示（false なら展開図）
 	double yaw = 25, pitch = 10, zoom = 1;   // 3D の視点
+	int bg = 0;                          // プレビューの背景色（0=市松 1=白 2=黒 3=灰 4=緑 5=青）。見た目だけ
+	HeldPose pose = HeldPose.DEFAULT;    // 手に持った時の見た目（アイテムのみ）
+	boolean heldOpen = false;            // 「持ち方」の欄を開いているか
 	boolean apart = false;               // 腕・脚を離して表示（頭では無効）
 	boolean body = true;                 // マネキン表示
 	int slotIndex = 0;
@@ -286,6 +291,7 @@ final class CanvasDraft {
 	/** 今の層を送信して消す。失敗に備えて控えを持つ。 */
 	int[] takeForSubmit() {
 		pendingHint = hint;
+		if (!armorMode) { pendingPose = pose; pose = HeldPose.DEFAULT; }
 		int[] out = cur().take();
 		hint = "";
 		return out;
@@ -297,12 +303,13 @@ final class CanvasDraft {
 			if (l.pending != null && l.isEmpty()) {
 				l.px = l.pending.clone();
 				if (CURRENT.hint.isEmpty()) CURRENT.hint = pendingHint;
+				if (l.slot == null && pendingPose != null) CURRENT.pose = pendingPose;
 			}
 			l.pending = null;
 		}
 	}
 
-	static void dropPending() { for (Layer l : CURRENT.allLayers()) l.pending = null; pendingHint = ""; }
+	static void dropPending() { for (Layer l : CURRENT.allLayers()) l.pending = null; pendingHint = ""; pendingPose = null; }
 
 	private List<Layer> allLayers() {
 		List<Layer> l = new ArrayList<>();
@@ -316,6 +323,8 @@ final class CanvasDraft {
 		for (Layer l : CURRENT.allLayers()) l.reset();
 		CURRENT.hint = "";
 		CURRENT.armorMode = false;
+		CURRENT.pose = HeldPose.DEFAULT;
 		pendingHint = "";
+		pendingPose = null;
 	}
 }

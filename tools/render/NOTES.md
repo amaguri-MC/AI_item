@@ -97,3 +97,15 @@ apidump に無いもの（DFU/ライブラリ）:
   `RenderTypes#armorCutoutNoCull(Identifier)`, `#armorEntityGlint()`、`OverlayTexture.NO_OVERLAY`、`ItemStack#hasFoil()`。
 - 不確か: 本体のバイトコードが見えないので、(1) 9 引数版が 11 引数版に委ねていること、(2) 11 引数版の int の並びが (light, …, outlineColor, order) であることは推測（バニラ 1.21.9 系の実装と同じと仮定）。
   (1) が違うと着た姿が透明になる（落ちない）。
+
+## 契約 v6: 手に持った時の調整（HeldPose）
+- `DrawnItemModel` は ItemDisplayContext が FIRST_PERSON_{LEFT,RIGHT}_HAND / THIRD_PERSON_{LEFT,RIGHT}_HAND のときだけ、手用の SpecialModelWrapper（`DrawingSpecialRenderer.HAND`）を使う。
+  それ以外（GUI・GROUND・FIXED・HEAD・ON_SHELF）は従来どおり（HeldPose を掛けない）。土台モデルと display は同じ。
+- `DrawingSpecialRenderer.HAND.extractArgument` が `OekakiComponents.HELD_POSE` を読み、`Arg(handle, pose)` を返す（既定・無しなら pose=null）。
+  `submit` で pushPose → `applyHeldPose`（絵の中心 (0.5,0.5,0.5) 基準に 反転→回転→拡大→移動。回転は表から見て時計回りが正なので `Axis.ZP.rotationDegrees(-rot)`、dx/dy は /16）→ 描画 → popPose。
+- 左手: 絵の平面（モデル空間）で掛けているので、handheld の左手の持ち方（右手の左右対称）で見た目が自然に鏡像になる。特別な処理はしない。
+- GUI の同一性には Arg（テクスチャと pose）を足す。
+- 使った API: `ItemDisplayContext` の各値、`PoseStack#pushPose/popPose/translate(float,float,float)/scale/mulPose(Quaternionfc)`、`com.mojang.math.Axis.ZP`、`Axis#rotationDegrees(float)`。
+- core の `HeldPreview`: バニラの一人称の手の変換を、腕の位置 (0.56,-0.52,-0.72)、firstperson_righthand（[1.13,3.2,1.13]/16・XYZ[0,-90,25]・0.68）、FOV 70° の透視の順にそのまま追った簡易描画。
+  見本は tools/render/held_preview.png（HeldDemo.java + held_compose.py）。既定の位置と角度は CI の一人称スクショ 0006 とほぼ同じ（画面右下から右上の端へ抜ける）。
+  キャンバスでは実機に近い横長（16:9 前後）で使うと見た目が合う。

@@ -45,6 +45,35 @@ public class JudgeTest {
 		check(abody.contains("防具（部位: 頭）。展開図") && abody.contains("ARMOR") && abody.contains("反撃"), "armor request text + system");
 		check(!ClaudeClient.systemPrompt().contains("防具モード"), "normal system has no armor section");
 
+		// --- Scoring ---
+		var eq = Scoring.Weights.DEFAULT;
+		check(Scoring.quality(new Scoring.Scores(62, 48, 40), eq) == 50, "scores: equal weights 62/48/40 -> 50");
+		check(Scoring.quality(new Scoring.Scores(100, 0, 0), new Scoring.Weights(2, 1, 1)) == 50, "scores: weighted 2:1:1");
+		check(Scoring.quality(new Scoring.Scores(80, 10, 30), new Scoring.Weights(1, 0, 0)) == 80, "scores: weight 0 ignores item");
+		check(Scoring.quality(new Scoring.Scores(80, 10, 30), new Scoring.Weights(0, 0, 0)) == 40, "scores: all-zero weights -> equal");
+		check(Scoring.quality(new Scoring.Scores(80, 10, 30), new Scoring.Weights(-1, 1, 1)) == 40, "scores: negative weights -> equal");
+		check(Scoring.quality(new Scoring.Scores(150, -5, 100), eq) == 67, "scores: clamped to 0..100");
+		check(Scoring.parseScores("```{\"scores\":{\"form\":61.6,\"coloring\":\"x\",\"detail\":1}}```") == null, "parseScores: bad item -> null");
+		check(Scoring.parseScores("前置き {\"kind\":\"A\",\"scores\":{\"form\":61.6,\"coloring\":2,\"detail\":1}} 後ろ").form() == 62, "parseScores: ok");
+
+		// --- config: weights / rankThresholds ---
+		Path cp = out.resolve("cfg2/oekaki.json");
+		Files.createDirectories(cp.getParent());
+		JudgeConfig c2 = new JudgeConfig(cp);
+		Files.writeString(cp, "{\"weights\":{\"form\":2,\"coloring\":1,\"detail\":0},\"rankThresholds\":[10,30,50,80]}");
+		c2.load();
+		check(c2.weights().form() == 2 && c2.weights().detail() == 0 && Arrays.equals(Rank.thresholds(), new int[] {10, 30, 50, 80}), "config: weights + thresholds applied");
+		check(Rank.of(79) == Rank.A && Rank.of(80) == Rank.S && Rank.of(9) == Rank.D && Rank.of(10) == Rank.C, "config: thresholds borders");
+		Files.writeString(cp, "{\"weights\":{\"form\":0,\"coloring\":0,\"detail\":0},\"rankThresholds\":[50,40,70,90]}");
+		c2.load();
+		check(c2.weights().equals(Scoring.Weights.DEFAULT) && Arrays.equals(Rank.thresholds(), new int[] {20, 45, 70, 90}), "config: invalid -> defaults");
+		Files.writeString(cp, "{\"weights\":\"x\",\"rankThresholds\":[1,2,3]}");
+		c2.load();
+		check(c2.weights().equals(Scoring.Weights.DEFAULT) && Arrays.equals(Rank.thresholds(), new int[] {20, 45, 70, 90}), "config: wrong types -> defaults");
+		c2.save();
+		c2.load();
+		check(Arrays.equals(c2.thresholds(), new int[] {20, 45, 70, 90}), "config: save/load roundtrip");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");
@@ -54,7 +83,8 @@ public class JudgeTest {
 		Map<?, ?> m = (Map<?, ?>) JsonLite.parse(body);
 		check("claude-sonnet-5-5".equals(m.get("model")), "body.model");
 		check(m.get("max_tokens") instanceof Number, "body.max_tokens");
-		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("JSON") && s.contains("quality") && s.contains("40前後") && s.contains("90以上") && s.contains("20未満") && s.contains("Dランク") && s.contains("Sランク"), "body.system");
+		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("JSON") && s.contains("40前後") && s.contains("90以上") && s.contains("20未満") && s.contains("scores") && s.contains("form") && s.contains("coloring") && s.contains("detail") && s.contains("シルエット") && s.contains("ハイライト") && s.contains("線の整理")
+			&& s.contains("大きさ・塗った面積・色の数そのものは点にしない") && s.contains("まとまりが無ければ") && s.contains("ベタ塗りなら detail は低い") && !s.contains("落書き") && !s.contains("神絵"), "body.system");
 		List<?> msgs = (List<?>) m.get("messages");
 		Map<?, ?> msg = (Map<?, ?>) msgs.get(0);
 		List<?> content = (List<?>) msg.get("content");
@@ -79,6 +109,7 @@ public class JudgeTest {
 			String resp = switch (md) {
 				case "ok" -> "{\"content\":[{\"type\":\"text\",\"text\":\"```json\\n{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える剣\\\",\\\"quality\\\":30,\\\"damage\\\":12,\\\"attackSpeed\\\":1.6,\\\"durability\\\":250,\\\"cooldownTicks\\\":0,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"POISON\\\",\\\"power\\\":3}]}\\n```\"}]}";
 				case "armorkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"ARMOR\\\",\\\"name\\\":\\\"鉄の鎧\\\",\\\"description\\\":\\\"硬い\\\",\\\"quality\\\":50,\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
+				case "scores" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"炎の剣\\\",\\\"description\\\":\\\"燃える\\\",\\\"quality\\\":95,\\\"scores\\\":{\\\"form\\\":62,\\\"coloring\\\":48,\\\"detail\\\":40},\\\"damage\\\":3,\\\"effects\\\":[]}\"}]}";
 				case "garbage" -> "{\"content\":[{\"type\":\"text\",\"text\":\"ごめん、わからない\"}]}";
 				case "notjson" -> "<html>";
 				default -> "{\"error\":{}}";
@@ -125,6 +156,17 @@ public class JudgeTest {
 		var rf = cl.judgeArmorAsync(skin, "").get();
 		check(rf.fallback() && rf.spec().kind() == ItemKind.ARMOR, "armor: failure -> judgeArmor");
 		mode.set("ok");
+		// scores が quality より優先（通常・色無制限・防具の3経路）
+		mode.set("scores");
+		var s1 = cl.judgeAsync(px, "").get();
+		check(!s1.fallback() && s1.spec().quality() == 50 && s1.scores().form() == 62, "scores: normal path quality 50 (ignores quality 95)");
+		var s2 = cl.judgeAsyncRgb(argb, "").get();
+		check(s2.spec().quality() == 50, "scores: rgb path");
+		var s3 = cl.judgeArmorAsync(skin, "").get();
+		check(s3.spec().quality() == 50 && s3.spec().kind() == ItemKind.ARMOR, "scores: armor path");
+		mode.set("ok");
+		var s4 = cl.judgeAsync(px, "").get();
+		check(s4.scores() == null && s4.spec().quality() == 30, "no scores -> uses quality");
 		// 色無制限（ARGB）: 画像ブロックが送られ、結果が返る
 		mode.set("ok");
 		var rr = cl.judgeAsyncRgb(argb, "").get();

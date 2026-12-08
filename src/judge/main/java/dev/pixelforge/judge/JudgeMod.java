@@ -1,6 +1,7 @@
 package dev.pixelforge.judge;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.pixelforge.common.OekakiPayloads.SetHeldPose;
 import dev.pixelforge.common.OekakiPayloads.SubmitArmor;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawing;
 import dev.pixelforge.common.OekakiPayloads.SubmitDrawingRgb;
@@ -24,6 +25,8 @@ public final class JudgeMod implements ModInitializer {
 
 		ServerPlayNetworking.registerGlobalReceiver(SubmitDrawing.TYPE,
 			(payload, context) -> JudgeService.onSubmit(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(SetHeldPose.TYPE,
+			(payload, context) -> JudgeService.onSetHeldPose(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SubmitArmor.TYPE,
 			(payload, context) -> JudgeService.onSubmitArmor(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(SubmitDrawingRgb.TYPE,
@@ -48,6 +51,17 @@ public final class JudgeMod implements ModInitializer {
 						cfg.hasKey() ? "oekaki.judge.command.status.key" : "oekaki.judge.command.status.nokey", cfg.model()));
 					return 1;
 				}))
+				.then(Commands.literal("debug").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+					.then(Commands.literal("on").executes(ctx -> {
+						JudgeService.DEBUG.add(ctx.getSource().getPlayerOrException().getUUID());
+						reply(ctx.getSource(), Component.translatable("oekaki.judge.command.debug.on"));
+						return 1;
+					}))
+					.then(Commands.literal("off").executes(ctx -> {
+						JudgeService.DEBUG.remove(ctx.getSource().getPlayerOrException().getUUID());
+						reply(ctx.getSource(), Component.translatable("oekaki.judge.command.debug.off"));
+						return 1;
+					})))
 				.then(Commands.literal("reload").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(ctx -> {
 					cfg.load();
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.reloaded"));

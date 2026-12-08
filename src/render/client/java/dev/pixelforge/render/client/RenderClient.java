@@ -32,7 +32,9 @@ public final class RenderClient implements ClientModInitializer {
 			try {
 				ItemModel special = new SpecialModelWrapper.Unbaked(BASE_MODEL, Optional.empty(), DrawingSpecialRenderer.Unbaked.INSTANCE)
 					.bake(c.bakingContext(), c.transformation());
-				return new DrawnItemModel(special, model);
+				ItemModel hand = new SpecialModelWrapper.Unbaked(BASE_MODEL, Optional.empty(), DrawingSpecialRenderer.Unbaked.HAND)
+					.bake(c.bakingContext(), c.transformation());
+				return new DrawnItemModel(special, hand, model);
 			} catch (RuntimeException e) {
 				LOGGER.error("[oekaki] 描いたアイテムのモデルを作れませんでした。代わりの絵で表示します", e);
 				return model;

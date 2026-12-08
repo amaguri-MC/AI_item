@@ -1,9 +1,11 @@
 package dev.pixelforge.judge;
 
+import dev.pixelforge.core.Rank;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 /** config/oekaki.json。apiKey は絶対にログへ出さない。MC非依存。 */
@@ -16,15 +18,19 @@ public final class JudgeConfig {
 	private volatile String model = DEFAULT_MODEL;
 	private volatile int budget = DEFAULT_BUDGET;
 	private volatile int timeoutSec = DEFAULT_TIMEOUT_SEC;
+	public static final int[] DEFAULT_THRESHOLDS = {20, 45, 70, 90};
+	private volatile Scoring.Weights weights = Scoring.Weights.DEFAULT;
+	private volatile int[] thresholds = DEFAULT_THRESHOLDS.clone();
 
 	public JudgeConfig(Path file) { this.file = file; }
 
 	/** 読み込む。無ければ既定値で作る。壊れていたら既定値のまま（ファイルは上書きしない）。 */
 	public synchronized void load() {
-		if (!Files.exists(file)) { save(); return; }
+		if (!Files.exists(file)) { Rank.setThresholds(20, 45, 70, 90); save(); return; }
 		try {
 			Object o = JsonLite.parse(Files.readString(file, StandardCharsets.UTF_8));
 			if (!(o instanceof Map<?, ?> m)) return;
+			loadScoring(m);
 			apiKey = m.get("apiKey") instanceof String s ? s.strip() : "";
 			model = m.get("model") instanceof String s && !s.isBlank() ? s.strip() : DEFAULT_MODEL;
 			budget = m.get("budget") instanceof Number n ? Math.max(1, Math.min(30, n.intValue())) : DEFAULT_BUDGET;
@@ -34,11 +40,34 @@ public final class JudgeConfig {
 		}
 	}
 
+	/** weights と rankThresholds を読み、不正なら既定に戻して警告する。 */
+	private void loadScoring(Map<?, ?> m) {
+		weights = Scoring.Weights.DEFAULT;
+		if (m.get("weights") instanceof Map<?, ?> w) {
+			Scoring.Weights nw = new Scoring.Weights(num(w.get("form")), num(w.get("coloring")), num(w.get("detail")));
+			if (nw.valid()) weights = nw; else warn("weights が不正なので既定（1,1,1）に戻しました");
+		} else if (m.containsKey("weights")) warn("weights が不正なので既定（1,1,1）に戻しました");
+		thresholds = DEFAULT_THRESHOLDS.clone();
+		if (m.get("rankThresholds") instanceof List<?> l) {
+			int[] t = new int[4];
+			boolean ok = l.size() == 4;
+			for (int i = 0; ok && i < 4; i++) { if (l.get(i) instanceof Number n) t[i] = n.intValue(); else ok = false; }
+			ok = ok && 0 < t[0] && t[0] < t[1] && t[1] < t[2] && t[2] < t[3] && t[3] <= 100;
+			if (ok) thresholds = t; else warn("rankThresholds が不正なので既定（20,45,70,90）に戻しました");
+		} else if (m.containsKey("rankThresholds")) warn("rankThresholds が不正なので既定（20,45,70,90）に戻しました");
+		Rank.setThresholds(thresholds[0], thresholds[1], thresholds[2], thresholds[3]);
+	}
+
+	private static double num(Object o) { return o instanceof Number n ? n.doubleValue() : Double.NaN; }
+	private static void warn(String msg) { System.err.println("[oekaki] config/oekaki.json: " + msg); }
+
 	public synchronized void save() {
 		try {
 			if (file.getParent() != null) Files.createDirectories(file.getParent());
 			String json = "{\n  \"apiKey\": " + JsonLite.quote(apiKey) + ",\n  \"model\": " + JsonLite.quote(model)
-				+ ",\n  \"budget\": " + budget + ",\n  \"timeoutSec\": " + timeoutSec + "\n}\n";
+				+ ",\n  \"timeoutSec\": " + timeoutSec
+				+ ",\n  \"weights\": {\"form\": " + weights.form() + ", \"coloring\": " + weights.coloring() + ", \"detail\": " + weights.detail() + "}"
+				+ ",\n  \"rankThresholds\": [" + thresholds[0] + ", " + thresholds[1] + ", " + thresholds[2] + ", " + thresholds[3] + "]\n}\n";
 			Files.writeString(file, json, StandardCharsets.UTF_8);
 		} catch (IOException e) {
 			// 書けない環境でも起動は続ける（設定はメモリ上の値で動く）
@@ -57,6 +86,8 @@ public final class JudgeConfig {
 	public boolean hasKey() { return !effectiveKey().isEmpty(); }
 	public String model() { return model; }
 	public int budget() { return budget; }
+	public Scoring.Weights weights() { return weights; }
+	public int[] thresholds() { return thresholds.clone(); }
 	public int timeoutSec() { return timeoutSec; }
 	public synchronized void setApiKey(String k) { apiKey = k == null ? "" : k.strip(); save(); }
 	public synchronized void setModel(String m) { model = m.strip(); save(); }

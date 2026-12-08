@@ -3,7 +3,9 @@ package dev.pixelforge.render.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.serialization.MapCodec;
+import com.mojang.math.Axis;
 import dev.pixelforge.common.OekakiComponents;
+import dev.pixelforge.core.HeldPose;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.special.SpecialModelRenderer;
@@ -17,14 +19,33 @@ import java.util.function.Consumer;
  * DRAWN_ITEM の見た目。ItemStack の DRAWING_RGB（あれば優先）か DRAWING から動的テクスチャと押し出し形状を作り、
  * SubmitNodeCollector.submitCustomGeometry で描く（インベントリ・手・地面・額縁すべて同じ経路）。
  * 持ち方（display）は SpecialModelWrapper が土台モデル oekaki:item/drawn_item（親 minecraft:item/handheld）から取る。
+ * 契約 v6: 手用のインスタンス（HAND）は、アイテムの HELD_POSE を handheld の持ち方の上に掛ける（絵の中心が基準）。
+ * 掛けるのは絵の平面（モデル空間）なので、左手は handheld の左右対称な持ち方によって自然に鏡像になる。
  */
-public final class DrawingSpecialRenderer implements SpecialModelRenderer<DrawingTextures.Handle> {
-	public static final DrawingSpecialRenderer INSTANCE = new DrawingSpecialRenderer();
+public final class DrawingSpecialRenderer implements SpecialModelRenderer<DrawingSpecialRenderer.Arg> {
+	/** インベントリ・地面・額縁など（HeldPose を掛けない）。 */
+	public static final DrawingSpecialRenderer INSTANCE = new DrawingSpecialRenderer(false);
+	/** 一人称・三人称の左右の手（HeldPose を掛ける）。 */
+	public static final DrawingSpecialRenderer HAND = new DrawingSpecialRenderer(true);
 
-	private DrawingSpecialRenderer() {}
+	/** 描画の引数。pose は HAND でだけ入る（無ければ null）。equals はテクスチャ Identifier と pose で比べる。 */
+	public record Arg(DrawingTextures.Handle handle, HeldPose pose) {}
+
+	private final boolean posed;
+
+	private DrawingSpecialRenderer(boolean posed) { this.posed = posed; }
 
 	@Override
-	public DrawingTextures.Handle extractArgument(ItemStack stack) {
+	public Arg extractArgument(ItemStack stack) {
+		HeldPose pose = null;
+		if (posed && stack != null) {
+			HeldPose p = stack.get(OekakiComponents.HELD_POSE);
+			if (p != null && !p.isDefault()) pose = p;
+		}
+		return new Arg(handleOf(stack), pose);
+	}
+
+	static DrawingTextures.Handle handleOf(ItemStack stack) {
 		if (stack == null) return DrawingTextures.handle(null);
 		int[] argb = stack.get(OekakiComponents.DRAWING_RGB); // 契約 v2: 色無制限の絵があればそちらを優先
 		if (argb != null && !FallbackDrawing.isUnusableArgb(argb)) return DrawingTextures.handleArgb(argb);
@@ -32,12 +53,30 @@ public final class DrawingSpecialRenderer implements SpecialModelRenderer<Drawin
 	}
 
 	@Override
-	public void submit(DrawingTextures.Handle h, PoseStack poseStack, SubmitNodeCollector collector, int light, int overlay, boolean foil, int outlineColor) {
-		if (h == null) h = DrawingTextures.fallback();
+	public void submit(Arg arg, PoseStack poseStack, SubmitNodeCollector collector, int light, int overlay, boolean foil, int outlineColor) {
+		DrawingTextures.Handle h = arg == null || arg.handle() == null ? DrawingTextures.fallback() : arg.handle();
+		HeldPose hp = arg == null ? null : arg.pose();
 		DrawingTextures.touch(h);
 		final DrawnGeometry g = h.geometry();
+		poseStack.pushPose();
+		if (hp != null) applyHeldPose(poseStack, hp);
 		collector.submitCustomGeometry(poseStack, RenderTypes.entityCutout(h.texture()), (pose, vc) -> emit(g, pose, vc, light, overlay));
 		if (foil) collector.submitCustomGeometry(poseStack, RenderTypes.entityGlint(), (pose, vc) -> emit(g, pose, vc, light, overlay));
+		poseStack.popPose();
+	}
+
+	/**
+	 * HeldPose の javadoc の順（点に対して 反転 → 回転 → 拡大 → 平行移動）を、絵の中心 (0.5, 0.5, 0.5) を基準に掛ける。
+	 * 行列は後から積んだものが先に効くので、書く順は逆になる。回転は絵を表（+Z）から見て時計回りが正 → Z 軸まわりに -rot。
+	 * dx, dy は 1/16 ブロック単位で、絵の右・上が正。
+	 */
+	static void applyHeldPose(PoseStack ps, HeldPose p) {
+		ps.translate(0.5f, 0.5f, 0.5f);
+		ps.translate(p.dx() / 16f, p.dy() / 16f, 0f);
+		ps.scale(p.scale(), p.scale(), p.scale());
+		if (p.rot() != 0) ps.mulPose(Axis.ZP.rotationDegrees(-p.rot()));
+		if (p.flip()) ps.scale(-1f, 1f, 1f);
+		ps.translate(-0.5f, -0.5f, -0.5f);
 	}
 
 	private static void emit(DrawnGeometry g, PoseStack.Pose pose, VertexConsumer vc, int light, int overlay) {
@@ -62,16 +101,19 @@ public final class DrawingSpecialRenderer implements SpecialModelRenderer<Drawin
 	}
 
 	/** 焼く前の形。コーデック登録はしない（ModelLoadingPlugin で直接 SpecialModelWrapper に渡すため、type() は使われない）。 */
-	public static final class Unbaked implements SpecialModelRenderer.Unbaked<DrawingTextures.Handle> {
-		public static final Unbaked INSTANCE = new Unbaked();
+	public static final class Unbaked implements SpecialModelRenderer.Unbaked<Arg> {
+		public static final Unbaked INSTANCE = new Unbaked(false);
+		public static final Unbaked HAND = new Unbaked(true);
 		public static final MapCodec<Unbaked> MAP_CODEC = MapCodec.unit(INSTANCE);
 
-		private Unbaked() {}
+		private final boolean posed;
+
+		private Unbaked(boolean posed) { this.posed = posed; }
 
 		@Override
-		public SpecialModelRenderer<DrawingTextures.Handle> bake(SpecialModelRenderer.BakingContext context) { return DrawingSpecialRenderer.INSTANCE; }
+		public SpecialModelRenderer<Arg> bake(SpecialModelRenderer.BakingContext context) { return posed ? DrawingSpecialRenderer.HAND : DrawingSpecialRenderer.INSTANCE; }
 
 		@Override
-		public MapCodec<? extends SpecialModelRenderer.Unbaked<DrawingTextures.Handle>> type() { return MAP_CODEC; }
+		public MapCodec<? extends SpecialModelRenderer.Unbaked<Arg>> type() { return MAP_CODEC; }
 	}
 }

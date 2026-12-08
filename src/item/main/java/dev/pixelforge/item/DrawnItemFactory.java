@@ -216,7 +216,7 @@ public final class DrawnItemFactory {
 	private static List<Component> lore(ItemSpec spec, String author, ArmorSlot slot) {
 		List<Component> out = new ArrayList<>();
 		Rank rank = spec.rank();
-		out.add(line(Component.translatable("oekaki.item.lore.rank", rank.name(), rank.label()), rank.color()));
+		out.add(line(Component.translatable("oekaki.item.lore.rank", rank.name()), rank.color()));
 		String kindKey = slot != null ? "oekaki.item.kind.armor." + slot.name().toLowerCase() : "oekaki.item.kind." + spec.kind().name().toLowerCase();
 		out.add(line(Component.translatable(kindKey), 0x8FA3B8));
 		String d = spec.description();
