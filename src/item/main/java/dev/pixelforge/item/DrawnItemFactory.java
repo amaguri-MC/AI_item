@@ -97,7 +97,7 @@ public final class DrawnItemFactory {
 		if (spec.kind() == ItemKind.ARMOR) // 保険: 防具は createArmor からだけ。普通の絵ならお守り扱い
 			spec = new ItemSpec(ItemKind.CHARM, spec.name(), spec.description(), spec.damage(), spec.attackSpeed(),
 				spec.durability(), spec.cooldownTicks(), spec.effects(), spec.quality());
-		int count = switch (spec.kind()) { case THROWABLE -> 8; case FOOD -> 4; default -> 1; };
+		int count = switch (spec.kind()) { case THROWABLE -> 16; case FOOD -> 4; default -> 1; };
 		ItemStack stack = new ItemStack(ItemMod.DRAWN_ITEM, count);
 		byte[] pixels = drawing.toBytes();
 		stack.set(OekakiComponents.DRAWING, pixels);
@@ -123,7 +123,7 @@ public final class DrawnItemFactory {
 				stack.set(DataComponents.USE_COOLDOWN, new UseCooldown(Math.max(spec.cooldownTicks(), 10) / 20.0f, Optional.of(Oekaki.id(group))));
 			}
 			case THROWABLE -> {
-				stack.set(DataComponents.MAX_STACK_SIZE, 8);
+				stack.set(DataComponents.MAX_STACK_SIZE, 16);
 				stack.set(DataComponents.USE_COOLDOWN, new UseCooldown(Math.max(spec.cooldownTicks(), 4) / 20.0f, Optional.of(Oekaki.id(group))));
 			}
 			case FOOD -> {
