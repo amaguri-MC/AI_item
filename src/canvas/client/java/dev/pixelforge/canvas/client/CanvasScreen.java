@@ -862,8 +862,8 @@ final class CanvasScreen extends Screen {
 		String[][] rows = {
 			{"rotl", "0", "rotr", "1", "flip", "2"},
 			{"scale", "-1", "−", "3", "＋", "4", "%v", "-1"},
-			{"pos", "-1", "left", "5", "right", "6", "up", "7", "down", "8"},
-			{"reset", "9", "apply", "10"},
+			{"pos", "-1", "left", "5", "right", "6", "up", "7", "down", "8", "back", "10", "front", "11"},
+			{"reset", "9", "apply", "12"},
 		};
 		List<HBtn> out = new ArrayList<>();
 		int y = startY, lh = heldCompact ? 10 : 12;
@@ -930,6 +930,8 @@ final class CanvasScreen extends Screen {
 			case 7 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, -1);   // 上
 			case 8 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, 1);    // 下
 			case 9 -> draft.pose = HeldPose.DEFAULT;
+			case 10 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, 0, 1);    // 奥（プレイヤーの背中側）
+			case 11 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, 0, -1);   // 手前（見ている人の方）
 			default -> sendPose(true);   // いま手に持っているアイテムに反映（結果はサーバーの JudgeStatus で表示される）
 		}
 	}

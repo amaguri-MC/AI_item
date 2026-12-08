@@ -56,9 +56,16 @@ final class HeldDummyView {
 	 * GuiGraphicsExtractor#entity の変換を掛けて求めた画面上の向き（x 右・y 下・z 奥行き、比）:
 	 *   絵の右 dx+ → (0, -0.68, +0.51)、絵の上 dy+ → (0, +0.51, +0.68)、絵の面に垂直 dz+ → (+0.85, 0, 0)
 	 * よって 右 = dz+、左 = dz-、上 = 奥行きを打ち消して画面の上だけ (dx +0.80, dy -0.60)、下 = (dx -0.80, dy +0.60)。
+	 * 奥行き sd（+1 = 奥 = プレイヤーの背中側、-1 = 手前 = 見ている人の方）: 絵の面の中で上下と直交する (dx 0.60, dy 0.80) は
+	 * プレイヤーのモデル空間で (0, 0, -0.85) = 体の正面（真正面のカメラでは手前）なので、奥 = (dx -0.60, dy -0.80)、手前 = (+0.60, +0.80)。
+	 * 確認（計算）: 真横 yaw 90 では (0.60, 0.80) は画面の -x、体の正面の点は x -0.4・背中の点は x +0.4 なので、奥は画面上で背中側へ動く。
 	 */
-	static HeldPose moveOnScreen(HeldPose p, int sx, int sy) {
+	static HeldPose moveOnScreen(HeldPose p, int sx, int sy) { return moveOnScreen(p, sx, sy, 0); }
+
+	static HeldPose moveOnScreen(HeldPose p, int sx, int sy, int sd) {
 		float ddx = 0, ddy = 0, ddz = 0;
+		if (sd > 0) { ddx -= 0.60F; ddy -= 0.80F; }
+		if (sd < 0) { ddx += 0.60F; ddy += 0.80F; }
 		if (sx < 0) ddz -= 1F;
 		if (sx > 0) ddz += 1F;
 		if (sy < 0) { ddx += 0.80F; ddy -= 0.60F; }

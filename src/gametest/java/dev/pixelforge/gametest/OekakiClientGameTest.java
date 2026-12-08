@@ -353,6 +353,18 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(3);
 			context.takeScreenshot("12h_front_up4");
 			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
+			// 真横（yaw 90）から 既定・奥4回・手前4回
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldYawForTest(90));
+			context.waitTicks(3);
+			context.takeScreenshot("12i_side_default");
+			for (int k = 0; k < 4; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(10));
+			context.waitTicks(3);
+			context.takeScreenshot("12j_side_back4");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
+			for (int k = 0; k < 4; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(11));
+			context.waitTicks(3);
+			context.takeScreenshot("12k_side_front4");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldActionForTest(9));
 			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldYawForTest(30));
 			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, 0f, false)));
 			context.runOnClient(mc -> mc.gui.setScreen(null));
