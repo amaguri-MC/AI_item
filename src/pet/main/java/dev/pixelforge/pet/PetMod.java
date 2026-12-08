@@ -27,15 +27,26 @@ import java.util.UUID;
 public final class PetMod implements ModInitializer {
 	/** 持ち主 UUID → 出ているペット。 */
 	private static final Map<UUID, DrawnPetEntity> PETS = new HashMap<>();
+	/** 持ち主 UUID → 次につつける tick（サーバーの tick 数）。出し直し・入れ替えでも引き継ぐ。 */
+	private static final Map<UUID, Integer> NEXT_PECK = new HashMap<>();
+
+	public static int nextPeckTick(UUID owner) { return NEXT_PECK.getOrDefault(owner, 0); }
+
+	public static void setNextPeckTick(UUID owner, int tick) { NEXT_PECK.put(owner, tick); }
 
 	@Override
 	public void onInitialize() {
 		PetEntities.init();
 		ServerTickEvents.END_SERVER_TICK.register(PetMod::tick);
-		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> remove(handler.player.getUUID()));
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+			remove(handler.player);
+			NEXT_PECK.remove(handler.player.getUUID());
+		});
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+			for (ServerPlayer p : server.getPlayerList().getPlayers()) remove(p);
 			for (DrawnPetEntity e : PETS.values()) if (!e.isRemoved()) e.discard();
 			PETS.clear();
+			NEXT_PECK.clear();
 		});
 	}
 
@@ -63,18 +74,20 @@ public final class PetMod implements ModInitializer {
 			ItemStack want = p.isAlive() && !p.isSpectator() ? findPet(p) : ItemStack.EMPTY;
 			DrawnPetEntity pet = PETS.get(id);
 			if (pet != null && (pet.isRemoved() || pet.level() != p.level())) {
-				if (!pet.isRemoved()) pet.discard(); // 次元移動など → 新しい次元で出し直す
+				DrawnPetEntity.stripBuffs(p, pet.getSpec()); // 消えた（次元移動など）→ 付けたバフを外してから出し直す
+				if (!pet.isRemoved()) pet.discard();
 				PETS.remove(id);
 				pet = null;
 			}
 			if (want.isEmpty()) {
-				if (pet != null) remove(id);
+				if (pet != null) remove(p);
 				continue;
 			}
 			if (pet == null) {
 				spawn(p, want);
 			} else if (!ItemStack.isSameItemSameComponents(pet.getItem(), want)) {
-				pet.setItem(want); // 別のペットが先頭になった → 中身を入れ替える
+				DrawnPetEntity.stripBuffs(p, pet.getSpec()); // 別のペットが先頭になった → 前のバフを外して中身を入れ替える
+				pet.setItem(want);
 			}
 		}
 		Iterator<Map.Entry<UUID, DrawnPetEntity>> it = PETS.entrySet().iterator();
@@ -83,6 +96,7 @@ public final class PetMod implements ModInitializer {
 			if (!online.contains(e.getKey())) {
 				if (!e.getValue().isRemoved()) e.getValue().discard();
 				it.remove();
+				NEXT_PECK.remove(e.getKey());
 			}
 		}
 	}
@@ -96,8 +110,11 @@ public final class PetMod implements ModInitializer {
 		if (sl.addFreshEntity(pet)) PETS.put(p.getUUID(), pet);
 	}
 
-	private static void remove(UUID id) {
-		DrawnPetEntity pet = PETS.remove(id);
-		if (pet != null && !pet.isRemoved()) pet.discard();
+	/** ペットを消し、そのペットが付けたバフを持ち主から外す。 */
+	private static void remove(ServerPlayer owner) {
+		DrawnPetEntity pet = PETS.remove(owner.getUUID());
+		if (pet == null) return;
+		DrawnPetEntity.stripBuffs(owner, pet.getSpec());
+		if (!pet.isRemoved()) pet.discard();
 	}
 }

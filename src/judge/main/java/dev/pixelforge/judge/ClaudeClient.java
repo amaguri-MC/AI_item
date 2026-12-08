@@ -84,7 +84,7 @@ public final class ClaudeClient {
 		Drawing d = Drawing.fromArgb(a);
 		long seed = Arrays.hashCode(d.toBytes());
 		return run(() -> PetJudge.local(d, seed), PngEncoder.fromArgb(a, Drawing.SIZE, SCALE), hint, MODE_PET, null,
-			spec -> withKind(spec, ItemKind.PET, 0), (res, text) -> PetJudge.fix(res, text));
+			spec -> withKind(spec, ItemKind.PET, 0), (res, text) -> PetJudge.fix(res, text, PetJudge.counts(d)));
 	}
 
 	static final int MODE_ITEM = 0, MODE_ARMOR = 1, MODE_PET = 2;

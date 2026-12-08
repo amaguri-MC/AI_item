@@ -114,6 +114,7 @@ public class JudgeTest {
 				case "petbuffS" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"BUFF\\\",\\\"scores\\\":{\\\"form\\\":95,\\\"coloring\\\":95,\\\"detail\\\":95},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
 				case "petatk" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"ATTACK\\\",\\\"scores\\\":{\\\"form\\\":50,\\\"coloring\\\":50,\\\"detail\\\":50},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
 				case "petkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"PET\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"x\\\",\\\"effects\\\":[]}\"}]}";
+				case "petoneS" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"PET\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"x\\\",\\\"fly\\\":false,\\\"role\\\":\\\"BUFF\\\",\\\"scores\\\":{\\\"form\\\":95,\\\"coloring\\\":95,\\\"detail\\\":95},\\\"effects\\\":[{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":1}]}\"}]}";
 				case "garbage" -> "{\"content\":[{\"type\":\"text\",\"text\":\"ごめん、わからない\"}]}";
 				case "notjson" -> "<html>";
 				default -> "{\"error\":{}}";
@@ -179,6 +180,11 @@ public class JudgeTest {
 		mode.set("petbuffS");
 		var p2 = cl.judgePetAsync(argb, "").get();
 		check(p2.spec().rank() == Rank.S && p2.spec().effects().size() == 2 && p2.spec().effects().stream().allMatch(e -> e.power() == 1 && PetJudge.BUFFS.contains(e.type())), "pet: S has 2 buffs");
+		mode.set("petoneS");
+		var p5 = cl.judgePetAsync(argb, "").get();
+		check(p5.spec().rank() == Rank.S && p5.spec().effects().size() == 2 && p5.spec().effects().get(0).type() == EffectType.SPEED
+			&& p5.spec().effects().get(1).type() != EffectType.SPEED && PetJudge.BUFFS.contains(p5.spec().effects().get(1).type())
+			&& p5.spec().effects().stream().allMatch(e -> e.power() == 1), "pet: S with 1 AI buff -> 2nd buff added (distinct, allowed)");
 		mode.set("petatk");
 		var p3 = cl.judgePetAsync(argb, "").get();
 		check(p3.spec().kind() == ItemKind.PET && p3.spec().effects().isEmpty(), "pet: ATTACK -> no effects");
@@ -194,6 +200,32 @@ public class JudgeTest {
 		for (int y = 8; y < 20; y++) for (int x = 8; x < 20; x++) { blob.set(x, y, Palette.YELLOW); legs.set(x, y, Palette.YELLOW); }
 		for (int y = 20; y < 32; y++) { legs.set(9, y, Palette.YELLOW); legs.set(10, y, Palette.YELLOW); legs.set(17, y, Palette.YELLOW); legs.set(18, y, Palette.YELLOW); }
 		check(PetJudge.looksFlying(blob), "local pet: no legs -> fly");
+		// 犬型: 胴 x8-23,y8-19、脚は x10 と x21 の 1px 幅 y20-27 → 歩く
+		Drawing dog = new Drawing();
+		for (int y = 8; y < 20; y++) for (int x = 8; x < 24; x++) dog.set(x, y, Palette.BROWN);
+		for (int y = 20; y < 28; y++) { dog.set(10, y, Palette.BROWN); dog.set(21, y, Palette.BROWN); }
+		check(!PetJudge.looksFlying(dog), "local pet: dog with legs -> walk");
+		check(!PetJudge.local(dog, 1).fly(), "local pet: dog fly=false");
+		// 翼の鳥（上と下の2通り）、魚、蛇
+		for (int dy : new int[] {0, 12}) {
+			Drawing bird = new Drawing();
+			for (int y = 12 + dy; y < 17 + dy; y++) for (int x = 14; x < 19; x++) bird.set(x, y, Palette.BLUE);
+			for (int i = 0; i < 10; i++) { bird.set(13 - i, 12 + dy - i, Palette.BLUE); bird.set(13 - i, 13 + dy - i, Palette.BLUE); bird.set(19 + i, 12 + dy - i, Palette.BLUE); bird.set(19 + i, 13 + dy - i, Palette.BLUE); }
+			check(PetJudge.looksFlying(bird), "local pet: bird with wings -> fly (dy=" + dy + ")");
+		}
+		Drawing fish = new Drawing();
+		for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+			double ex = (x - 14) / 9.0, ey = (y - 20) / 4.5;
+			if (ex * ex + ey * ey <= 1) fish.set(x, y, Palette.CYAN);
+		}
+		for (int i = 0; i < 5; i++) for (int j = -i; j <= i; j++) fish.set(24 + i, 20 + j, Palette.CYAN);
+		check(PetJudge.looksFlying(fish), "local pet: fish -> fly");
+		Drawing snake = new Drawing();
+		for (int x = 2; x < 30; x++) { int y = 24 + (int) Math.round(2 * Math.sin(x / 2.0)); snake.set(x, y, Palette.GREEN); }
+		check(!PetJudge.looksFlying(snake), "local pet: snake -> walk");
+		Drawing snakeHigh = new Drawing();
+		for (int x = 2; x < 30; x++) { int y = 8 + (int) Math.round(2 * Math.sin(x / 2.0)); snakeHigh.set(x, y, Palette.GREEN); }
+		check(!PetJudge.looksFlying(snakeHigh), "local pet: snake (upper) -> walk");
 		check(!PetJudge.looksFlying(legs), "local pet: legs -> walk");
 		var lp = PetJudge.local(legs, 1);
 		check(!lp.fly() && lp.spec().effects().size() == 1 && lp.spec().effects().get(0).type() == EffectType.SPEED, "local pet: yellow -> SPEED");
@@ -210,6 +242,17 @@ public class JudgeTest {
 			allOk &= r.spec().name().length() >= 2 && r.spec().name().length() <= 12 && r.spec().kind() == ItemKind.PET;
 		}
 		check(allOk, "local pet: role/buff by color, names 2..12");
+		// ローカルでも S なら2つ、S 以外は1つ（境目を一時的に下げて S にする）
+		Drawing rich = new Drawing();
+		for (int y = 4; y < 28; y++) for (int x = 4; x < 28; x++) rich.set(x, y, (x / 3 + y / 3) % 14);
+		int lq = LocalJudge.estimateQuality(rich);
+		Rank.setThresholds(1, 2, 3, Math.max(4, Math.min(lq, 100)));
+		var ls = PetJudge.local(rich, 5);
+		boolean wasS = ls.spec().rank() == Rank.S;
+		Rank.setThresholds(20, 45, 70, 90);
+		var ln = PetJudge.local(rich, 5);
+		check(wasS && ls.spec().effects().size() == 2 && ls.spec().effects().get(0).type() != ls.spec().effects().get(1).type(), "local pet: S -> 2 buffs (q=" + lq + " " + ls.spec().rank() + " " + ls.spec().effects() + ")");
+		check(ln.spec().rank() != Rank.S && ln.spec().effects().size() <= 1, "local pet: non-S -> at most 1 buff");
 		check(PetJudge.local(new Drawing(), 1).spec().kind() == ItemKind.PET, "local pet: empty drawing ok");
 		check(PetJudge.local(legs, 7).equals(PetJudge.local(legs, 7)), "local pet: deterministic");
 		// 色無制限（ARGB）: 画像ブロックが送られ、結果が返る

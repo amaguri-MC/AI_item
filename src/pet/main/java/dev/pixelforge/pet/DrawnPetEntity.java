@@ -2,6 +2,7 @@ package dev.pixelforge.pet;
 
 import dev.pixelforge.common.OekakiComponents;
 import dev.pixelforge.core.Effect;
+import dev.pixelforge.core.EffectType;
 import dev.pixelforge.core.ItemKind;
 import dev.pixelforge.core.ItemSpec;
 import net.minecraft.core.BlockPos;
@@ -57,6 +58,8 @@ public class DrawnPetEntity extends Entity {
 	/** つつく動き（tick ごとの寄り具合 0..1）。PECK_HIT 番目で当たる。 */
 	private static final double[] LUNGE = {0.35, 0.7, 0.9, 0.9, 0.6, 0.3, 0.1};
 	private static final int PECK_HIT = 2;
+	/** 相手の無敵時間がこれより長い間はつつかない（無敵時間には触らない）。 */
+	private static final int MAX_TARGET_INVULNERABLE = 10;
 	/** バフ: 毎秒付け直し・効果時間 3 秒。暗視だけは 10 秒未満で画面が点滅するので 11 秒。 */
 	private static final int BUFF_TICKS = 60, NIGHT_VISION_TICKS = 220, REGEN_INTERVAL = 200;
 
@@ -65,7 +68,6 @@ public class DrawnPetEntity extends Entity {
 	// サーバーだけで使う動きの状態
 	private Vec3 base;            // 跳ね・ふわふわを除いた位置
 	private double hopPhase;
-	private int peckCooldown = 40;
 	private int lungeTick = -1;
 	private LivingEntity lungeTarget;
 	private int regenTimer;
@@ -148,7 +150,7 @@ public class DrawnPetEntity extends Entity {
 		}
 		this.follow(sl, owner);
 		ItemSpec spec = this.getSpec();
-		if (spec.effects().isEmpty()) this.tickAttack(sl, owner, spec);
+		if (spec.effects().isEmpty()) this.tickAttack(sl, owner);
 		else this.tickBuff(owner, spec);
 	}
 
@@ -236,14 +238,16 @@ public class DrawnPetEntity extends Entity {
 	}
 
 	// ---------------------------------------------------------------- 攻撃補助
-	private void tickAttack(ServerLevel sl, ServerPlayer owner, ItemSpec spec) {
-		if (this.peckCooldown > 0) { this.peckCooldown--; return; }
+	/** つつく間隔は PetMod が持ち主ごとに持つ（出し直し・入れ替えでも縮まない）。 */
+	private void tickAttack(ServerLevel sl, ServerPlayer owner) {
 		if (this.lungeTick >= 0) return;
+		int now = sl.getServer().getTickCount();
+		if (now < PetMod.nextPeckTick(owner.getUUID())) return;
 		LivingEntity t = this.findTarget(sl, owner);
-		if (t == null) return;
+		if (t == null || t.invulnerableTime > MAX_TARGET_INVULNERABLE) return; // 無敵中は待つ（次の tick にまた探す）
 		this.lungeTarget = t;
 		this.lungeTick = 0;
-		this.peckCooldown = PECK_INTERVAL;
+		PetMod.setNextPeckTick(owner.getUUID(), now + PECK_INTERVAL);
 	}
 
 	/** 持ち主が 5 秒以内に殴った相手 → 持ち主を狙う敵（近い順）。6 ブロック以内。 */
@@ -273,12 +277,22 @@ public class DrawnPetEntity extends Entity {
 	private void peck(ServerLevel sl, ServerPlayer owner, LivingEntity t) {
 		ItemSpec spec = this.getSpec();
 		if (spec == null || !canAttack(owner, t) || this.distanceToSqr(t) > (PECK_RANGE + 2) * (PECK_RANGE + 2)) return;
+		if (t.invulnerableTime > MAX_TARGET_INVULNERABLE) {
+			// 寄っている間に相手が無敵になった → 当てずに、すぐ次の機会を待つ（無敵時間には触らない）
+			PetMod.setNextPeckTick(owner.getUUID(), sl.getServer().getTickCount() + 1);
+			return;
+		}
 		float dmg = damageFor(spec);
 		DamageSource src = sl.damageSources().playerAttack(owner); // 出どころは持ち主（持ち主の攻撃処理・エンチャントは通さない）
-		int prevInv = t.invulnerableTime;
-		t.invulnerableTime = 0; // 持ち主の直後でも小さく当たるように。後で戻して持ち主の攻撃を邪魔しない
-		t.hurtServer(sl, src, dmg);
-		t.invulnerableTime = Math.min(t.invulnerableTime, prevInv);
+		Vec3 vel = t.getDeltaMovement();
+		boolean marked = t.hurtMarked;
+		try {
+			t.hurtServer(sl, src, dmg);
+		} finally {
+			// ノックバックは入れない: 当てる前の速度に戻す（hurtServer が途中で false を返しても同じ）
+			t.setDeltaMovement(vel);
+			t.hurtMarked = marked;
+		}
 		Vec3 c = t.position().add(0, t.getBbHeight() * 0.6, 0);
 		sl.sendParticles(ParticleTypes.CRIT, c.x, c.y, c.z, 6, 0.2, 0.2, 0.2, 0.15);
 	}
@@ -312,6 +326,35 @@ public class DrawnPetEntity extends Entity {
 				case LUCK -> { if (second) give(owner, MobEffects.LUCK, BUFF_TICKS); }
 				default -> {} // 許可リスト外は無視
 			}
+		}
+	}
+
+	/** spec のバフの効果（REGEN は時間の効果ではないので無し）と、このペットが付ける効果時間。 */
+	private static Holder<MobEffect> effectOf(EffectType type) {
+		return switch (type) {
+			case NIGHT_VISION -> MobEffects.NIGHT_VISION;
+			case SPEED -> MobEffects.SPEED;
+			case JUMP -> MobEffects.JUMP_BOOST;
+			case WATER_BREATHING -> MobEffects.WATER_BREATHING;
+			case LUCK -> MobEffects.LUCK;
+			default -> null;
+		};
+	}
+
+	/**
+	 * ペットを外した・入れ替えた・消えた時に、そのペットが付けたバフを持ち主から外す。
+	 * ペットが付けた形（レベル I・ambient・粒なし・アイコンなし）で、残り時間がペットの付けた値以下のものだけ外す
+	 * （ポーション・ビーコンなど他の手段で付いた同じ効果は消さない）。
+	 */
+	public static void stripBuffs(ServerPlayer owner, ItemSpec spec) {
+		if (owner == null || spec == null) return;
+		for (Effect e : spec.effects()) {
+			Holder<MobEffect> h = effectOf(e.type());
+			if (h == null) continue;
+			int ours = e.type() == EffectType.NIGHT_VISION ? NIGHT_VISION_TICKS : BUFF_TICKS;
+			MobEffectInstance cur = owner.getEffect(h);
+			if (cur != null && cur.getAmplifier() == 0 && cur.getDuration() <= ours
+				&& cur.isAmbient() && !cur.isVisible() && !cur.showIcon()) owner.removeEffect(h);
 		}
 	}
 
