@@ -366,6 +366,11 @@ public final class JudgeService {
 	/** /oekaki convert: メインハンドの描いたアイテムを、ペット⇔アイテムに変換する（1回だけ・無料）。 */
 	static void convertHeld(ServerPlayer p) { heldOp(p, true); }
 
+	/** 鑑定中に手の物が変わったので取りやめる（onSuccess から投げる）。 */
+	static final class Aborted extends RuntimeException {
+		Aborted() { super("held item changed", null, false, false); }
+	}
+
 	private static void heldOp(ServerPlayer p, boolean convert) {
 		Inventory inv = p.getInventory();
 		int slot = inv.getSelectedSlot();
@@ -379,15 +384,11 @@ public final class JudgeService {
 		}
 		final int aid = archiveId;
 		MinecraftServer server = p.level().getServer();
+		final ItemStack startCopy = src.copy(); // 開始時の手の物を丸ごと覚える（個数・部品とも）
 		Consumer<ItemStack> apply = made -> {
 			ItemStack now = inv.getItem(slot);
-			byte[] d = now.isEmpty() ? null : now.get(OekakiComponents.DRAWING);
-			boolean changed = d == null || before == null || !java.util.Arrays.equals(d, before)
-				|| (!convert && Boolean.FALSE.equals(now.get(OekakiComponents.PROVISIONAL)));
-			if (changed) {
-				p.sendSystemMessage(Component.translatable("oekaki.judge.chat.rejudge.moved"));
-				return;
-			}
+			// 同じスロットの今の物が、開始時と個数・部品とも完全一致の時だけ置き換える（束を分けて増やす穴を塞ぐ）
+			if (startCopy.isEmpty() || !ItemStack.matches(now, startCopy)) throw new Aborted();
 			inv.setItem(slot, made);
 			if (aid >= 0) {
 				try {
@@ -454,7 +455,7 @@ public final class JudgeService {
 			return;
 		}
 		ItemKind curKind = kindOf(source);
-		String refuse = curKind == null ? null : ConvertRule.refusal(curKind, source.getCount());
+		String refuse = ConvertRule.refusal(curKind, source.getCount()); // SPEC の無い旧作品は null → 断る
 		if (refuse != null) { // 1組ちょうどの時だけ変換できる（束を分けて増やす穴を塞ぐ）
 			fail(p, refuse);
 			p.sendSystemMessage(Component.literal(refuse));
@@ -548,6 +549,11 @@ public final class JudgeService {
 			if (k != ClaudeClient.Kind.NO_KEY) p.sendSystemMessage(rejudgeButton());
 			return;
 		}
+		if (!ItemStack.matches(source, snap)) { // 開始時と完全一致でなければ取りやめ（個数は覚えた複製から決める）
+			fail(p, "鑑定中に持ち替えたので取りやめたよ");
+			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.rejudge.moved"));
+			return;
+		}
 		ItemStack made;
 		try {
 			made = maker.make(res, author);
@@ -560,18 +566,17 @@ public final class JudgeService {
 		made.set(OekakiComponents.SCORE_DETAIL, ScoreText.encode(res.scores(), config.tuneOf(id)));
 		if (convert) {
 			// 今の物を、もう一方の姿（ALT_FORM）として持たせる。持ち方は引き継がない・個数は新しい姿の1組
-			ItemStack was = source.isEmpty() ? snap : source;
-			ItemKind wk = kindOf(was);
-			if (was.isEmpty() || (wk != null && was.getCount() != ConvertRule.unit(wk))) { // 鑑定中に束が変わった（投げた・分けた）ので増やさない
+			ItemKind wk = kindOf(snap);
+			if (wk == null || snap.getCount() != ConvertRule.unit(wk)) { // 1組でなければ増やさない（SPEC なしも取りやめ）
 				fail(p, "束が変わったので、変換しなかったよ");
 				return;
 			}
 			normalize(made);
 			if (res.fallback()) DrawnItemFactory.markProvisional(made); else made.set(OekakiComponents.PROVISIONAL, false);
-			made.set(OekakiComponents.ALT_FORM, withoutAlt(source.isEmpty() ? snap : source));
+			made.set(OekakiComponents.ALT_FORM, withoutAlt(snap));
 		} else {
 			made.set(OekakiComponents.PROVISIONAL, false); // AI の結果は引き直せない
-			ItemStack cur = source.isEmpty() ? snap : source; // 鑑定中に持ち方や個数が変わっていたら今の物を優先する
+			ItemStack cur = snap; // 個数・持ち方・ALT_FORM は開始時の複製（＝今の物）から決める
 			made.setCount(Math.max(1, Math.min(cur.getCount(), made.getMaxStackSize())));
 			ItemStack altForm = cur.get(OekakiComponents.ALT_FORM); // もう一方の姿は保つ（鑑定し直すのは今の姿だけ）
 			if (altForm != null && !altForm.isEmpty()) made.set(OekakiComponents.ALT_FORM, altForm.copy());
@@ -585,6 +590,10 @@ public final class JudgeService {
 		LOG.info("rejudged: quality={} rank={}", spec.quality(), rank);
 		try {
 			onSuccess.accept(made);
+		} catch (Aborted e) {
+			fail(p, "鑑定中に持ち替えたので取りやめたよ");
+			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.rejudge.moved"));
+			return;
 		} catch (RuntimeException e) {
 			LOG.warn("rejudge onSuccess failed: {}", e.toString());
 			return;

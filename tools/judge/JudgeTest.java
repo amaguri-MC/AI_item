@@ -169,6 +169,11 @@ public class JudgeTest {
 		int h2 = alt, a2 = hand; // 入れ替え
 		check(h2 == 16 && a2 == 1 && h2 + 0 == 16, "convert: swap back gives 16 again, total unchanged");
 
+		// --- 取りやめと SPEC なし ---
+		check(ConvertRule.refusal(null, 1) != null && ConvertRule.refusal(null, 16).contains("rejudge"), "convert: no SPEC -> refused with rejudge hint");
+		check(jsvc.contains("ItemStack.matches(now, startCopy)") && jsvc.contains("ItemStack.matches(source, snap)") && jsvc.contains("class Aborted") && jsvc.contains("catch (Aborted e)"), "abort when held stack differs at completion (matches)");
+		check(!jsvc.contains("source.isEmpty() ? snap : source") && !jsvc.contains("wk != null && was"), "no fallback to a changed source");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");

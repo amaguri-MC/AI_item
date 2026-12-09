@@ -12,6 +12,7 @@ public final class ConvertRule {
 
 	/** 変換してよければ null、だめなら本人に見せる理由。 */
 	public static String refusal(ItemKind kind, int count) {
+		if (kind == null) return "この作品は変換できないよ（/oekaki rejudge で鑑定してから）"; // SPEC の無い旧作品は個数の規則を確かめられない
 		int u = unit(kind);
 		if (count == u) return null;
 		return u == 1 ? "1個だけにしてから変換してね" : (count < u ? u + "個そろえてから変換してね" : u + "個ちょうどにしてから変換してね");

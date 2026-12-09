@@ -226,6 +226,12 @@ public final class ItemArchive {
 		return switch (spec.kind()) { case THROWABLE -> 16; case FOOD -> 4; default -> 1; };
 	}
 
+	private static ItemStack normalized(ItemStack s) {
+		ItemStack c = s.copy();
+		c.setCount(unit(c));
+		return c;
+	}
+
 	/** 仮鑑定か。 */
 	public static boolean isProvisional(ItemStack s) {
 		return !Boolean.FALSE.equals(s.get(OekakiComponents.PROVISIONAL));   // 部品なし（旧版の作品）か true
@@ -235,7 +241,7 @@ public final class ItemArchive {
 	public static synchronized ItemStack provisionalCopy(UUID owner, int id) {
 		Book b = BOOKS.get(owner);
 		Rec r = b == null ? null : find(b, id);
-		return r == null || !isProvisional(r.stack) ? null : r.stack.copy();
+		return r == null || !isProvisional(r.stack) ? null : normalized(r.stack);
 	}
 
 	/** 変換できるか: 防具ではない（何度でも）。 */
@@ -248,7 +254,7 @@ public final class ItemArchive {
 	public static synchronized ItemStack convertibleCopy(UUID owner, int id) {
 		Book b = BOOKS.get(owner);
 		Rec r = b == null ? null : find(b, id);
-		return r == null || !convertible(r.stack) ? null : r.stack.copy();
+		return r == null || !convertible(r.stack) ? null : normalized(r.stack);
 	}
 
 	/** 作品を置き換える（鑑定し直しの成功時）。id は変えない。成功したら true。 */

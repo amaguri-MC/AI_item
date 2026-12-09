@@ -168,7 +168,7 @@
   "oekaki.judge.chat.rejudge": "[AIで鑑定し直す]",
   "oekaki.judge.chat.rejudge.done": "AIで鑑定し直した！ %sランク『%s』になった",
   "oekaki.judge.chat.rejudge.hover": "クリックでAIに鑑定し直す",
-  "oekaki.judge.chat.rejudge.moved": "手の中の物が変わったので、置き換えなかった",
+  "oekaki.judge.chat.rejudge.moved": "鑑定中に持ち替えたので取りやめたよ",
   "oekaki.judge.chat.rejudge.notprov": "AIの鑑定結果は変えられない",
   "oekaki.judge.chat.rejudge.stillfailed": "%s。仮鑑定のままにしたぞ",
   "oekaki.judge.command.debug.off": "デバッグ表示をオフにした",
