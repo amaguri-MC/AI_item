@@ -156,7 +156,7 @@ public class JudgeTest {
 		Map<?, ?> m = (Map<?, ?>) JsonLite.parse(body);
 		check("claude-sonnet-5-5".equals(m.get("model")), "body.model");
 		check(m.get("max_tokens") instanceof Number, "body.max_tokens");
-		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("JSON") && s.contains("50前後") && s.contains("85以上") && s.contains("15未満") && s.contains("scores") && s.contains("form") && s.contains("coloring") && s.contains("detail") && s.contains("シルエット") && s.contains("ハイライト") && s.contains("線の整理")
+		check(m.get("system") instanceof String s && s.contains("MELEE") && s.contains("FIRE") && s.contains("JSON") && s.contains("50前後") && s.contains("85以上") && s.contains("15未満") && s.contains("エフェクトが本体の輪郭に重なっていても") && s.contains("scores") && s.contains("form") && s.contains("coloring") && s.contains("detail") && s.contains("シルエット") && s.contains("ハイライト") && s.contains("線の整理")
 			&& s.contains("大きさ・塗った面積・色の数そのものは点にしない") && s.contains("まとまりが無ければ") && s.contains("ベタ塗りなら detail は低い") && !s.contains("落書き") && !s.contains("神絵"), "body.system");
 		List<?> msgs = (List<?>) m.get("messages");
 		Map<?, ?> msg = (Map<?, ?>) msgs.get(0);
