@@ -147,6 +147,14 @@ public class JudgeTest {
 		check(ScoreText.format(30, null, false).equals("点数の記録なし") && !ScoreText.format(30, "50,50,50,0", false).equals("点数の記録なし"), "scoreText: legacy has no record");
 		check(ScoreText.format(55, null, false).equals("合計 55（B）") && ScoreText.format(55, "garbage", false).equals("合計 55（B）"), "scoreText: no detail but real quality");
 
+		// --- 契約 v16 の静的な確認（MC を使う JudgeService はここでは動かせないので、ソースを見る）---
+		String jsvc = Files.readString(Path.of(a.length > 1 ? a[1] : "src/judge/main/java/dev/pixelforge/judge") .resolve("JudgeService.java"));
+		String jmod = Files.readString(Path.of(a.length > 1 ? a[1] : "src/judge/main/java/dev/pixelforge/judge").resolve("JudgeMod.java"));
+		check(jmod.contains("literal(\"debug\")") && jsvc.contains("public static boolean isDebug(ServerPlayer p)") && !jsvc.contains("AIの総合点のみ") && !jsvc.contains("\"ローカル判定\""), "v16: /oekaki debug kept, isDebug API, no chat breakdown at judge time");
+		check(jmod.contains("literal(\"score\")") && jmod.indexOf("literal(\"score\")") < jmod.indexOf("LEVEL_GAMEMASTERS", jmod.indexOf("literal(\"score\")")) + 1, "v16: /oekaki score kept (OP)");
+		check(!jsvc.contains("CONVERTED") && jsvc.contains("ALT_FORM") && jsvc.contains("withoutAlt"), "v16: convert uses ALT_FORM, no CONVERTED limit");
+		check(!jsvc.contains("補正 +") || jsvc.indexOf("補正 +") < 0, "v16: no tune breakdown in service chat");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");

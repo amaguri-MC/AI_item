@@ -149,9 +149,17 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.waitTicks(60);
 			String conv2 = server.computeOnServer(s -> {
 				ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem();
-				return "kind=" + (st.has(OekakiComponents.SPEC) ? st.get(OekakiComponents.SPEC).kind() : null);
+				return "kind=" + (st.has(OekakiComponents.SPEC) ? st.get(OekakiComponents.SPEC).kind() : null) + " name=" + st.getHoverName().getString() + " hasAlt=" + st.has(OekakiComponents.ALT_FORM);
 			});
-			log("second convert (expect still PET): %s", conv2);
+			log("second convert (expect back to the same MELEE as before): %s (before: %s)", conv2, prov);
+			context.waitTicks(110);
+			server.runCommand("execute as @p run oekaki convert");
+			context.waitTicks(20);
+			String conv3 = server.computeOnServer(s -> {
+				ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem();
+				return "kind=" + (st.has(OekakiComponents.SPEC) ? st.get(OekakiComponents.SPEC).kind() : null) + " name=" + st.getHoverName().getString();
+			});
+			log("third convert (expect the same PET as first, no AI): %s (first: %s)", conv3, conv1);
 
 			// 4d) 隠し補正: +40 を付けて同じ剣を鑑定 → ランクが上がる（最初の剣と比べる）。用紙を足してから
 			String pname = server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getName().getString());

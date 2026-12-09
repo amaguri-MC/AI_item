@@ -177,7 +177,11 @@ public final class ItemArchive {
 			Rec r = shown.get(i);
 			out.add(new ArchiveEntry(r.id, r.createdAt, r.stack.copy(), costFor(viewer, r.stack), rankOf(r.stack).name()));
 		}
-		return new ArchivePage(owner, b.name, pg, pages, out, canDelete(viewer, owner), diamonds(viewer), shown.size());
+		return new ArchivePage(owner, b.name, pg, pages, out, canDelete(viewer, owner), diamonds(viewer), shown.size(), debugOf(viewer));
+	}
+
+	private static boolean debugOf(ServerPlayer p) {
+		try { return dev.pixelforge.judge.JudgeService.isDebug(p); } catch (Throwable t) { return false; }
 	}
 
 	public static boolean canDelete(ServerPlayer viewer, UUID owner) {
@@ -227,10 +231,10 @@ public final class ItemArchive {
 		return r == null || !isProvisional(r.stack) ? null : r.stack.copy();
 	}
 
-	/** 変換できるか: 未変換で、防具ではない。 */
+	/** 変換できるか: 防具ではない（何度でも）。 */
 	public static boolean convertible(ItemStack s) {
 		var spec = s.get(OekakiComponents.SPEC);
-		return spec != null && spec.kind() != dev.pixelforge.core.ItemKind.ARMOR && !Boolean.TRUE.equals(s.get(OekakiComponents.CONVERTED));
+		return spec != null && spec.kind() != dev.pixelforge.core.ItemKind.ARMOR;
 	}
 
 	/** 変換用: 持ち主本人の、変換できる作品のコピー。無ければ null。 */

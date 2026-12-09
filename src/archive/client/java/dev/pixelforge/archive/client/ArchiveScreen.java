@@ -144,8 +144,7 @@ final class ArchiveScreen extends Screen {
 
 	private boolean canConvert(ArchiveEntry e) {
 		var spec = e.stack().get(OekakiComponents.SPEC);
-		return isOwner() && spec != null && spec.kind() != dev.pixelforge.core.ItemKind.ARMOR
-			&& !Boolean.TRUE.equals(e.stack().get(OekakiComponents.CONVERTED));
+		return isOwner() && spec != null && spec.kind() != dev.pixelforge.core.ItemKind.ARMOR;
 	}
 
 	private String convertLabel(ArchiveEntry e) {
@@ -167,15 +166,9 @@ final class ArchiveScreen extends Screen {
 		return rows;
 	}
 
-	/** 見ている人が OP か（クライアントの権限レベルで判定）。 */
-	private static boolean viewerIsOp() {
-		var pl = Minecraft.getInstance().player;
-		return pl != null && net.minecraft.commands.Commands.LEVEL_GAMEMASTERS.check(pl.permissions());
-	}
-
-	/** OP だけに見せる点数の行。非 OP や SPEC が無い時は null。 */
+	/** サーバーが showScores（/oekaki debug on の OP）にした時だけの点数の行。 */
 	private String scoreLine(ArchiveEntry e) {
-		if (!viewerIsOp()) return null;
+		if (!page.showScores()) return null;
 		var spec = e.stack().get(OekakiComponents.SPEC);
 		if (spec == null) return null;
 		String d = e.stack().get(OekakiComponents.SCORE_DETAIL);
@@ -185,8 +178,9 @@ final class ArchiveScreen extends Screen {
 		try {
 			int form = Integer.parseInt(v[0].trim()), col = Integer.parseInt(v[1].trim()), det = Integer.parseInt(v[2].trim());
 			int tune = v.length > 3 ? Integer.parseInt(v[3].trim()) : 0;
-			if (form < 0 || col < 0 || det < 0) return t("oekaki.archive.score.local", q, tune >= 0 ? "+" + tune : String.valueOf(tune));
-			return t("oekaki.archive.score.full", q, form, col, det, tune >= 0 ? "+" + tune : String.valueOf(tune));
+			String tn = tune >= 0 ? "+" + tune : String.valueOf(tune);
+			if (form < 0 || col < 0 || det < 0) return t("oekaki.archive.score.local", q, tn);
+			return t("oekaki.archive.score.full", q, form, col, det, tn);
 		} catch (RuntimeException ex) {
 			return t("oekaki.archive.score", q);
 		}

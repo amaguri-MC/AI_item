@@ -64,6 +64,13 @@ public final class OekakiComponents {
 		Oekaki.id("score_detail"), DataComponentType.<String>builder()
 			.persistent(Codec.STRING).networkSynchronized(ByteBufCodecs.STRING_UTF8).build());
 
+	/** アイテム⇔ペット変換で保存しておく「もう一方の姿」（その時の ItemStack をまるごと）。あれば変換は入れ替えるだけ（AI を呼ばない）。 */
+	public static final DataComponentType<net.minecraft.world.item.ItemStack> ALT_FORM = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("alt_form"), DataComponentType.<net.minecraft.world.item.ItemStack>builder()
+			.persistent(net.minecraft.world.item.ItemStack.CODEC)
+			.networkSynchronized(net.minecraft.world.item.ItemStack.STREAM_CODEC)
+			.build());
+
 	/** アイテム⇔ペットの変換を一度使ったら true（もう変換できない）。 */
 	public static final DataComponentType<Boolean> CONVERTED = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
 		Oekaki.id("converted"), DataComponentType.<Boolean>builder()

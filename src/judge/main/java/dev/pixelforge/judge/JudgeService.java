@@ -51,7 +51,7 @@ public final class JudgeService {
 	private static final Map<UUID, Job> BUSY = new HashMap<>();
 	private static final Map<UUID, Long> LAST_ACCEPTED = new HashMap<>();
 
-	/** /oekaki debug on の OP（メモリのみ）。 */
+	/** /oekaki debug on の OP（メモリのみ）。効果は保管庫で点数が見られることだけ（鑑定時のチャットには何も出さない）。 */
 	static final Set<UUID> DEBUG = new HashSet<>();
 	/** 次の完成品に付ける持ち方（既定なら入れない）。 */
 	private static final Map<UUID, HeldPose> NEXT_POSE = new HashMap<>();
@@ -69,16 +69,16 @@ public final class JudgeService {
 	static void onDisconnect(ServerPlayer p) {
 		BUSY.remove(p.getUUID()); // 鑑定中なら結果は捨てられる
 		NEXT_POSE.remove(p.getUUID());
-		LAST_POSE_TICK.remove(p.getUUID());
 		DEBUG.remove(p.getUUID());
+		LAST_POSE_TICK.remove(p.getUUID());
 	}
 
 	static void onStopped() {
 		BUSY.clear();
 		LAST_ACCEPTED.clear();
 		NEXT_POSE.clear();
-		LAST_POSE_TICK.clear();
 		DEBUG.clear();
+		LAST_POSE_TICK.clear();
 	}
 
 	/** 持ち方の設定。applyToHeld=false なら次の完成品用に覚え、true ならメインハンドの描いたアイテム（防具以外）に付け直す。 */
@@ -295,16 +295,14 @@ public final class JudgeService {
 		send(p, JudgeStatus.DONE, done);
 		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.done", rank, spec.name()));
 		if (res.fallback()) notifyProvisional(p, res);
-		if (DEBUG.contains(id) && !Commands.LEVEL_GAMEMASTERS.check(p.permissions())) DEBUG.remove(id); // OP でなくなったら外す
-		if (DEBUG.contains(id)) { // debug ON の OP 本人にだけ内訳を見せる
-			ClaudeClient.JudgeResult r = res;
-			String detail = r.fallback() ? "ローカル判定"
-				: r.scores() == null ? "AIの総合点のみ"
-				: "形 " + r.scores().form() + "・彩色 " + r.scores().coloring() + "・書き込み " + r.scores().detail();
-			int tuned = config.tuneOf(id);
-			if (tuned > 0) detail += "・補正 +" + tuned; // 補正の内訳は debug の本人にだけ
-			p.sendSystemMessage(Component.literal(detail + " → " + spec.quality() + "（" + rank + "）"));
-		}
+	}
+
+	/** OP で、かつ /oekaki debug on にしている人だけ true（OP でなくなっていたら外して false）。保管庫の点数表示などに使う。 */
+	public static boolean isDebug(ServerPlayer p) {
+		UUID id = p.getUUID();
+		if (!DEBUG.contains(id)) return false;
+		if (!Commands.LEVEL_GAMEMASTERS.check(p.permissions())) { DEBUG.remove(id); return false; }
+		return true;
 	}
 
 	static String failKeyOf(ClaudeClient.Kind k) { return failKey(k); }
@@ -384,7 +382,7 @@ public final class JudgeService {
 			ItemStack now = inv.getItem(slot);
 			byte[] d = now.isEmpty() ? null : now.get(OekakiComponents.DRAWING);
 			boolean changed = d == null || before == null || !java.util.Arrays.equals(d, before)
-				|| (convert ? Boolean.TRUE.equals(now.get(OekakiComponents.CONVERTED)) : Boolean.FALSE.equals(now.get(OekakiComponents.PROVISIONAL)));
+				|| (!convert && Boolean.FALSE.equals(now.get(OekakiComponents.PROVISIONAL)));
 			if (changed) {
 				p.sendSystemMessage(Component.translatable("oekaki.judge.chat.rejudge.moved"));
 				return;
@@ -441,8 +439,9 @@ public final class JudgeService {
 	}
 
 	/**
-	 * 公開 API: 描いたアイテムを、ペットでなければペットに、ペットならアイテム（通常の絵）に、その絵で鑑定し直して作り直す。
-	 * 無料・1回だけ（CONVERTED=true の物と防具は断る）。AI が使えなければローカル判定の仮鑑定で作る。成功したら onSuccess にサーバースレッドで渡す。
+	 * 公開 API: 描いたアイテムを、ペットでなければペットに、ペットならアイテム（通常の絵）に変換する。何度でも行き来できる。
+	 * もう一方の姿（ALT_FORM）が保存済みなら入れ替えるだけ（AI は呼ばない・個数は保存した時のまま）。無ければ AI（失敗ならローカル判定の仮鑑定）で
+	 * 新しい姿を作り、今の物を ALT_FORM に入れる。防具は対象外。成功したら onSuccess にサーバースレッドで渡す。
 	 */
 	public static void convert(ServerPlayer p, ItemStack source, Consumer<ItemStack> onSuccess) {
 		if (source == null || source.isEmpty() || source.get(OekakiComponents.DRAWING) == null) {
@@ -453,8 +452,21 @@ public final class JudgeService {
 			fail(p, "防具は変換できないよ");
 			return;
 		}
-		if (Boolean.TRUE.equals(source.get(OekakiComponents.CONVERTED))) {
-			fail(p, "もう変換したので、もとには戻せないよ");
+		ItemStack alt = source.get(OekakiComponents.ALT_FORM);
+		if (alt != null && !alt.isEmpty()) { // 入れ替えるだけ（同時に鑑定中でなければ即座に）
+			if (BUSY.containsKey(p.getUUID())) { fail(p, "いま鑑定中だ。終わるまで待ってね"); return; }
+			ItemStack made = alt.copy();
+			made.remove(OekakiComponents.ALT_FORM);
+			made.set(OekakiComponents.ALT_FORM, withoutAlt(source)); // 今の物（個数もそのまま）を、もう一方の姿に
+			try {
+				onSuccess.accept(made);
+			} catch (RuntimeException e) {
+				LOG.warn("convert swap failed: {}", e.toString());
+				return;
+			}
+			String to = made.get(OekakiComponents.PET_FLY) != null ? "ペット" : "アイテム";
+			send(p, JudgeStatus.DONE, to + "に入れ替えた");
+			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.convert.swapped", to));
 			return;
 		}
 		if (!checkBusy(p)) return;
@@ -473,6 +485,13 @@ public final class JudgeService {
 			maker = (res, author) -> DrawnItemFactory.createPet(res.spec(), argb, res.fly(), author);
 		}
 		startRework(p, source, snap, judge, maker, onSuccess, true);
+	}
+
+	/** ALT_FORM を外した複製（もう一方の姿に入れる今の物。入れ子にしない）。 */
+	private static ItemStack withoutAlt(ItemStack s) {
+		ItemStack c = s.copy();
+		c.remove(OekakiComponents.ALT_FORM);
+		return c;
 	}
 
 	private static void startRework(ServerPlayer p, ItemStack source, ItemStack snap, Judge judge, Maker maker,
@@ -519,13 +538,15 @@ public final class JudgeService {
 		DrawnItemFactory.setShieldBreak(made, res.shieldBreak()); // 作り直すと外れるので付け直す（アイテムになる時だけ意味がある）
 		made.set(OekakiComponents.SCORE_DETAIL, ScoreText.encode(res.scores(), config.tuneOf(id)));
 		if (convert) {
-			made.set(OekakiComponents.CONVERTED, true); // もう変換できない。持ち方は引き継がない・個数は新しい種類の既定
+			// 今の物を、もう一方の姿（ALT_FORM）として持たせる。持ち方は引き継がない・個数は新しい姿の既定
 			if (res.fallback()) DrawnItemFactory.markProvisional(made); else made.set(OekakiComponents.PROVISIONAL, false);
+			made.set(OekakiComponents.ALT_FORM, withoutAlt(source.isEmpty() ? snap : source));
 		} else {
 			made.set(OekakiComponents.PROVISIONAL, false); // AI の結果は引き直せない
 			ItemStack cur = source.isEmpty() ? snap : source; // 鑑定中に持ち方や個数が変わっていたら今の物を優先する
 			made.setCount(Math.max(1, Math.min(cur.getCount(), made.getMaxStackSize())));
-			if (Boolean.TRUE.equals(cur.get(OekakiComponents.CONVERTED))) made.set(OekakiComponents.CONVERTED, true); // 変換済みの印は残す
+			ItemStack altForm = cur.get(OekakiComponents.ALT_FORM); // もう一方の姿は保つ（鑑定し直すのは今の姿だけ）
+			if (altForm != null && !altForm.isEmpty()) made.set(OekakiComponents.ALT_FORM, altForm.copy());
 			HeldPose hp = cur.get(OekakiComponents.HELD_POSE);
 			if (hp != null && !hp.isDefault() && made.get(OekakiComponents.ARMOR_SKIN) == null && made.get(OekakiComponents.PET_FLY) == null) {
 				made.set(OekakiComponents.HELD_POSE, hp);

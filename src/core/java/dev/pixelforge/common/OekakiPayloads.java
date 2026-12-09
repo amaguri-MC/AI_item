@@ -67,20 +67,20 @@ public final class OekakiPayloads {
 	}
 
 	/** S2C（archive 担当）: 一覧の1ページ。owner = 誰の一覧か（UUID と表示名）、page/pages は 0 始まり、canDelete = 見ている人が消せるか（本人か OP）。 */
-	/** total = その持ち主の総件数。 */
-	public record ArchivePage(java.util.UUID owner, String ownerName, int page, int pages, java.util.List<ArchiveEntry> entries, boolean canDelete, int diamonds, int total) implements CustomPacketPayload {
+	/** total = その持ち主の総件数。showScores = 見ている人が OP で /oekaki debug on の時だけ true（点数をホバーに出してよい）。 */
+	public record ArchivePage(java.util.UUID owner, String ownerName, int page, int pages, java.util.List<ArchiveEntry> entries, boolean canDelete, int diamonds, int total, boolean showScores) implements CustomPacketPayload {
 		public static final Type<ArchivePage> TYPE = new Type<>(Oekaki.id("archive_page"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, ArchivePage> CODEC = StreamCodec.of(
 			(buf, p) -> {
 				buf.writeUUID(p.owner); buf.writeUtf(p.ownerName, 64); buf.writeVarInt(p.page); buf.writeVarInt(p.pages);
 				buf.writeVarInt(p.entries.size()); for (ArchiveEntry e : p.entries) ArchiveEntry.CODEC.encode(buf, e);
-				buf.writeBoolean(p.canDelete); buf.writeVarInt(p.diamonds); buf.writeVarInt(p.total);
+				buf.writeBoolean(p.canDelete); buf.writeVarInt(p.diamonds); buf.writeVarInt(p.total); buf.writeBoolean(p.showScores);
 			},
 			buf -> {
 				java.util.UUID o = buf.readUUID(); String n = buf.readUtf(64); int pg = buf.readVarInt(), pgs = buf.readVarInt();
 				int c = Math.min(buf.readVarInt(), 64); java.util.List<ArchiveEntry> l = new java.util.ArrayList<>(c);
 				for (int i = 0; i < c; i++) l.add(ArchiveEntry.CODEC.decode(buf));
-				return new ArchivePage(o, n, pg, pgs, l, buf.readBoolean(), buf.readVarInt(), buf.readVarInt());
+				return new ArchivePage(o, n, pg, pgs, l, buf.readBoolean(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean());
 			});
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}

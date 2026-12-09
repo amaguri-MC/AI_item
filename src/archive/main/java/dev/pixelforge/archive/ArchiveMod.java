@@ -91,9 +91,9 @@ public final class ArchiveMod implements ModInitializer {
 					}
 				}
 				case ArchiveAction.CONVERT -> {
-					ItemStack src = p.getUUID().equals(owner) ? ItemArchive.convertibleCopy(owner, a.id()) : null;   // 本人・未変換・防具以外だけ
+					ItemStack src = p.getUUID().equals(owner) ? ItemArchive.convertibleCopy(owner, a.id()) : null;   // 本人・防具以外だけ
 					if (src == null) {
-						p.sendSystemMessage(Component.literal("変換できるのは自分の未変換の作品だけ（防具は不可）"), true);
+						p.sendSystemMessage(Component.literal("変換できるのは自分の作品（防具以外）だけ"), true);
 						sendPage(p, owner, a.page());
 					} else {
 						int id = a.id(), pg = a.page();
