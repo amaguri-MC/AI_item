@@ -505,6 +505,37 @@ public final class JudgeService {
 		return c;
 	}
 
+	/** 説明行の作者行（無ければ null）。 */
+	private static Component authorLine(ItemStack s) {
+		var lore = s.get(net.minecraft.core.component.DataComponents.LORE);
+		if (lore == null) return null;
+		for (Component c : lore.lines()) {
+			if (c.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t && t.getKey().equals("oekaki.item.lore.author")) return c;
+			if (AuthorLine.looksLikeAuthorLine(c.getString())) return c;
+		}
+		return null;
+	}
+
+	/** 元のアイテムの作者名（読めなければ null）。作り直しでは操作した人ではなく、これを引き継ぐ。 */
+	private static String authorOf(ItemStack s) {
+		Component line = authorLine(s);
+		if (line == null) return null;
+		if (line.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t
+			&& t.getArgs().length > 0 && t.getArgs()[0] instanceof String name && !name.isBlank()) return name.strip();
+		return AuthorLine.parse(line.getString());
+	}
+
+	/** 作者名が読めなかった旧作品は、元の作者行をそのまま作り直した物にコピーする。 */
+	private static void carryAuthorLine(ItemStack made, ItemStack from) {
+		Component orig = authorLine(from);
+		if (orig == null || authorLine(made) != null) return;
+		var lore = made.get(net.minecraft.core.component.DataComponents.LORE);
+		java.util.List<Component> lines = new java.util.ArrayList<>();
+		if (lore != null) lines.addAll(lore.lines());
+		lines.add(orig);
+		made.set(net.minecraft.core.component.DataComponents.LORE, new net.minecraft.world.item.component.ItemLore(lines));
+	}
+
 	private static ItemKind kindOf(ItemStack s) {
 		ItemSpec sp = s.get(OekakiComponents.SPEC);
 		return sp == null ? null : sp.kind();
@@ -556,7 +587,8 @@ public final class JudgeService {
 		}
 		ItemStack made;
 		try {
-			made = maker.make(res, author);
+			made = maker.make(res, authorOf(snap)); // 作者は元の作品から引き継ぐ（操作した人に書き換えない）
+			carryAuthorLine(made, snap);
 		} catch (RuntimeException e) {
 			LOG.warn("rejudge create failed: {}", e.toString());
 			fail(p, "アイテムを作れなかったよ。もう一度どうぞ");

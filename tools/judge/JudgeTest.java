@@ -174,6 +174,13 @@ public class JudgeTest {
 		check(jsvc.contains("ItemStack.matches(now, startCopy)") && jsvc.contains("ItemStack.matches(source, snap)") && jsvc.contains("class Aborted") && jsvc.contains("catch (Aborted e)"), "abort when held stack differs at completion (matches)");
 		check(!jsvc.contains("source.isEmpty() ? snap : source") && !jsvc.contains("wk != null && was"), "no fallback to a changed source");
 
+		// --- 作り直しで作者を引き継ぐ ---
+		check("たろう".equals(AuthorLine.parse("作: たろう")) && "たろう".equals(AuthorLine.parse("  作：たろう ")) && AuthorLine.parse("作: ") == null
+			&& AuthorLine.parse("oekaki.item.lore.author") == null && AuthorLine.parse(null) == null && AuthorLine.parse("攻撃力 5") == null, "AuthorLine.parse");
+		check(AuthorLine.looksLikeAuthorLine("作: 誰か") && !AuthorLine.looksLikeAuthorLine("鑑定ランク: S"), "AuthorLine.looksLike");
+		check(jsvc.contains("maker.make(res, authorOf(snap))") && jsvc.contains("carryAuthorLine(made, snap)"), "rework keeps the original author (not the operator)");
+		check(jsvc.contains("DrawnItemFactory.create(res.spec(), Drawing.of(copy), author)"), "fresh judge still uses the player as author");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");

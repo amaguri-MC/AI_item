@@ -153,8 +153,19 @@ public final class ItemArchive {
 		return spec == null ? Rank.D : spec.rank();
 	}
 
+	/** 値段を決めるランク: 今の姿と ALT_FORM の中の姿の高い方（安い姿で取り出して変換で戻す抜け道を塞ぐ）。 */
+	public static Rank costRankOf(ItemStack stack) {
+		Rank r = rankOf(stack);
+		ItemStack alt = stack.get(OekakiComponents.ALT_FORM);
+		if (alt != null && !alt.isEmpty()) {
+			Rank a = rankOf(alt);
+			if (a.ordinal() > r.ordinal()) r = a;
+		}
+		return r;
+	}
+
 	public static int costFor(ServerPlayer viewer, ItemStack stack) {
-		return dev.pixelforge.colors.ColorUnlocks.isCreativeLike(viewer) ? 0 : cost(rankOf(stack));
+		return dev.pixelforge.colors.ColorUnlocks.isCreativeLike(viewer) ? 0 : cost(costRankOf(stack));
 	}
 
 	/** 持ち物（メインの 36 マス）のダイヤの数。 */
