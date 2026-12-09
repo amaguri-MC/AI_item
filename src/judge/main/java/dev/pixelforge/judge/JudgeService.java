@@ -15,6 +15,7 @@ import dev.pixelforge.core.ArmorSlot;
 import dev.pixelforge.core.Drawing;
 import dev.pixelforge.core.HeldPose;
 import dev.pixelforge.core.Palette;
+import dev.pixelforge.core.ItemKind;
 import dev.pixelforge.core.ItemSpec;
 import dev.pixelforge.item.DrawnItemFactory;
 import java.util.HashMap;
@@ -452,12 +453,20 @@ public final class JudgeService {
 			fail(p, "防具は変換できないよ");
 			return;
 		}
+		ItemKind curKind = kindOf(source);
+		String refuse = curKind == null ? null : ConvertRule.refusal(curKind, source.getCount());
+		if (refuse != null) { // 1組ちょうどの時だけ変換できる（束を分けて増やす穴を塞ぐ）
+			fail(p, refuse);
+			p.sendSystemMessage(Component.literal(refuse));
+			return;
+		}
 		ItemStack alt = source.get(OekakiComponents.ALT_FORM);
 		if (alt != null && !alt.isEmpty()) { // 入れ替えるだけ（同時に鑑定中でなければ即座に）
 			if (BUSY.containsKey(p.getUUID())) { fail(p, "いま鑑定中だ。終わるまで待ってね"); return; }
 			ItemStack made = alt.copy();
 			made.remove(OekakiComponents.ALT_FORM);
-			made.set(OekakiComponents.ALT_FORM, withoutAlt(source)); // 今の物（個数もそのまま）を、もう一方の姿に
+			normalize(made); // 新しい姿は1組
+			made.set(OekakiComponents.ALT_FORM, withoutAlt(source)); // 今の物（1組）を、もう一方の姿に
 			try {
 				onSuccess.accept(made);
 			} catch (RuntimeException e) {
@@ -487,11 +496,23 @@ public final class JudgeService {
 		startRework(p, source, snap, judge, maker, onSuccess, true);
 	}
 
-	/** ALT_FORM を外した複製（もう一方の姿に入れる今の物。入れ子にしない）。 */
+	/** ALT_FORM を外し、個数を1組に正規化した複製（もう一方の姿に入れる今の物。入れ子にしない）。 */
 	private static ItemStack withoutAlt(ItemStack s) {
 		ItemStack c = s.copy();
 		c.remove(OekakiComponents.ALT_FORM);
+		normalize(c);
 		return c;
+	}
+
+	private static ItemKind kindOf(ItemStack s) {
+		ItemSpec sp = s.get(OekakiComponents.SPEC);
+		return sp == null ? null : sp.kind();
+	}
+
+	/** 個数をその種類の1組にそろえる（THROWABLE 16・FOOD 4・他 1）。 */
+	private static void normalize(ItemStack s) {
+		ItemKind k = kindOf(s);
+		if (k != null) s.setCount(ConvertRule.unit(k));
 	}
 
 	private static void startRework(ServerPlayer p, ItemStack source, ItemStack snap, Judge judge, Maker maker,
@@ -538,7 +559,14 @@ public final class JudgeService {
 		DrawnItemFactory.setShieldBreak(made, res.shieldBreak()); // 作り直すと外れるので付け直す（アイテムになる時だけ意味がある）
 		made.set(OekakiComponents.SCORE_DETAIL, ScoreText.encode(res.scores(), config.tuneOf(id)));
 		if (convert) {
-			// 今の物を、もう一方の姿（ALT_FORM）として持たせる。持ち方は引き継がない・個数は新しい姿の既定
+			// 今の物を、もう一方の姿（ALT_FORM）として持たせる。持ち方は引き継がない・個数は新しい姿の1組
+			ItemStack was = source.isEmpty() ? snap : source;
+			ItemKind wk = kindOf(was);
+			if (was.isEmpty() || (wk != null && was.getCount() != ConvertRule.unit(wk))) { // 鑑定中に束が変わった（投げた・分けた）ので増やさない
+				fail(p, "束が変わったので、変換しなかったよ");
+				return;
+			}
+			normalize(made);
 			if (res.fallback()) DrawnItemFactory.markProvisional(made); else made.set(OekakiComponents.PROVISIONAL, false);
 			made.set(OekakiComponents.ALT_FORM, withoutAlt(source.isEmpty() ? snap : source));
 		} else {

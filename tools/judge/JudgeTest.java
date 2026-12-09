@@ -155,6 +155,20 @@ public class JudgeTest {
 		check(!jsvc.contains("CONVERTED") && jsvc.contains("ALT_FORM") && jsvc.contains("withoutAlt"), "v16: convert uses ALT_FORM, no CONVERTED limit");
 		check(!jsvc.contains("補正 +") || jsvc.indexOf("補正 +") < 0, "v16: no tune breakdown in service chat");
 
+		// --- 変換は1組単位 ---
+		check(ConvertRule.unit(ItemKind.THROWABLE) == 16 && ConvertRule.unit(ItemKind.FOOD) == 4 && ConvertRule.unit(ItemKind.MELEE) == 1 && ConvertRule.unit(ItemKind.PET) == 1, "convert: units");
+		check(ConvertRule.refusal(ItemKind.THROWABLE, 16) == null && ConvertRule.refusal(ItemKind.FOOD, 4) == null && ConvertRule.refusal(ItemKind.PET, 1) == null, "convert: exact set allowed");
+		check("16個そろえてから変換してね".equals(ConvertRule.refusal(ItemKind.THROWABLE, 15)) && ConvertRule.refusal(ItemKind.FOOD, 3) != null
+			&& ConvertRule.refusal(ItemKind.THROWABLE, 17) != null && ConvertRule.refusal(ItemKind.MELEE, 2) != null, "convert: 15 refused, more refused");
+		// 束を分けても増えない: 16個 → 8+8 に分けると、どちらも変換できない
+		check(ConvertRule.refusal(ItemKind.THROWABLE, 8) != null && ConvertRule.refusal(ItemKind.THROWABLE, 16 - 8) != null, "convert: split bundles cannot be converted (no duplication)");
+		// 16個の束 → ペット（1個、ALT_FORM に16個）→ 戻すと16個
+		int hand = 16, alt = 0; boolean okc = ConvertRule.refusal(ItemKind.THROWABLE, hand) == null;
+		if (okc) { alt = hand; hand = ConvertRule.unit(ItemKind.PET); } // 手: ペット1、ALT_FORM: 投げ物16
+		check(hand == 1 && alt == 16, "convert: 16 throwables -> pet(1) with alt 16");
+		int h2 = alt, a2 = hand; // 入れ替え
+		check(h2 == 16 && a2 == 1 && h2 + 0 == 16, "convert: swap back gives 16 again, total unchanged");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");

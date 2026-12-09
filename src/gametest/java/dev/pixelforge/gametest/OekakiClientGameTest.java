@@ -161,6 +161,27 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			});
 			log("third convert (expect the same PET as first, no AI): %s (first: %s)", conv3, conv1);
 
+			// 4c2) 1組の規則: 投げ物16個 → ペット → 投げ物16個。15個の束は断られる（増殖しない）
+			server.runOnServer(s -> {
+				ServerPlayer p = s.getPlayerList().getPlayers().get(0);
+				ItemSpec ts = new ItemSpec(ItemKind.THROWABLE, "テスト石", "テスト用", 3, 1.0, 1, 0, List.of(), 40);
+				p.getInventory().setItem(p.getInventory().getSelectedSlot(), DrawnItemFactory.create(ts, sword(), "テスト"));
+			});
+			context.waitTicks(110);
+			server.runCommand("execute as @p run oekaki convert");
+			context.waitTicks(150);
+			String t1 = server.computeOnServer(s -> { ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem(); return st.get(OekakiComponents.SPEC).kind() + " x" + st.getCount(); });
+			context.waitTicks(110);
+			server.runCommand("execute as @p run oekaki convert");
+			context.waitTicks(20);
+			String t2 = server.computeOnServer(s -> { ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem(); return st.get(OekakiComponents.SPEC).kind() + " x" + st.getCount(); });
+			server.runOnServer(s -> s.getPlayerList().getPlayers().get(0).getMainHandItem().shrink(1));
+			context.waitTicks(110);
+			server.runCommand("execute as @p run oekaki convert");
+			context.waitTicks(20);
+			String t3 = server.computeOnServer(s -> { ItemStack st = s.getPlayerList().getPlayers().get(0).getMainHandItem(); return st.get(OekakiComponents.SPEC).kind() + " x" + st.getCount(); });
+			log("set rule: 16 throw -> %s -> %s ; after shrink to 15 and convert -> %s (expect THROWABLE x15, refused)", t1, t2, t3);
+
 			// 4d) 隠し補正: +40 を付けて同じ剣を鑑定 → ランクが上がる（最初の剣と比べる）。用紙を足してから
 			String pname = server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).getName().getString());
 			server.runCommand("oekaki tune " + pname + " 40");

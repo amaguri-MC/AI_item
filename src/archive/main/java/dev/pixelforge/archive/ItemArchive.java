@@ -107,7 +107,7 @@ public final class ItemArchive {
 			b.name = owner.getPlainTextName();
 			if (b.recs.size() >= MAX_PER_OWNER) b.recs.remove(0);   // 溢れたら一番古いものを捨てる
 			ItemStack copy = stack.copy();
-			copy.setCount(1);
+			copy.setCount(unit(copy));
 			b.recs.add(new Rec(b.next++, System.currentTimeMillis(), copy, null));
 			save(b);
 		} catch (Throwable t) {
@@ -203,7 +203,7 @@ public final class ItemArchive {
 			removeDiamonds(viewer, need);
 		}
 		ItemStack give = r.stack.copy();
-		give.setCount(1);
+		give.setCount(unit(give));
 		viewer.getInventory().placeItemBackInInventory(give);   // 入りきらなければ足元に落ちる
 		return Result.OK;
 	}
@@ -217,6 +217,13 @@ public final class ItemArchive {
 		b.recs.remove(r);
 		save(b);
 		return Result.OK;
+	}
+
+	/** 1組の個数（THROWABLE 16・FOOD 4・他 1）。ALT_FORM の中身は触らない（judge が正規化する）。 */
+	public static int unit(ItemStack s) {
+		var spec = s.get(OekakiComponents.SPEC);
+		if (spec == null) return 1;
+		return switch (spec.kind()) { case THROWABLE -> 16; case FOOD -> 4; default -> 1; };
 	}
 
 	/** 仮鑑定か。 */
@@ -253,7 +260,7 @@ public final class ItemArchive {
 				Rec r = b.recs.get(i);
 				if (r.id != id || r.stack == null) continue;
 				ItemStack copy = stack.copy();
-				copy.setCount(1);
+				copy.setCount(unit(copy));
 				b.recs.set(i, new Rec(r.id, r.createdAt, copy, null));
 				save(b);
 				return true;
