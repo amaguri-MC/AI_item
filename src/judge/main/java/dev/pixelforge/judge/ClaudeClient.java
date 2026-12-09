@@ -28,15 +28,60 @@ public final class ClaudeClient {
 	public static final int SCALE = 8, ARMOR_SCALE = 4, MAX_TOKENS = 600;
 
 	/** AI が使えなかった理由。 */
-	public enum Kind { NO_KEY, AUTH, BUSY, TIMEOUT, NETWORK, FORMAT }
+	public enum Kind { NO_KEY, AUTH, PERMISSION, NOT_FOUND, CREDIT, BUSY, TIMEOUT, NETWORK, FORMAT }
 
 	/** 再試行する種類: 通信エラー・タイムアウト・429・5xx/529。キー未設定・401/403・形式エラーはしない。 */
 	public static boolean retryable(Kind k) { return k == Kind.BUSY || k == Kind.TIMEOUT || k == Kind.NETWORK; }
 
 	public static Kind classifyStatus(int code) {
 		if (code == 401 || code == 403) return Kind.AUTH;
+		if (code == 402) return Kind.CREDIT;
 		if (code == 429 || code >= 500) return Kind.BUSY; // 529（過負荷）を含む
 		return Kind.FORMAT;
+	}
+
+	/** エラー本文の type を優先して種類を決める。本文が読めない・知らない type なら HTTP コードで決める。 */
+	public static Kind classifyBody(int status, String body) {
+		String[] te = errorOf(body);
+		if (te != null) {
+			switch (te[0]) {
+				case "authentication_error": return Kind.AUTH;
+				case "permission_error": return Kind.PERMISSION;
+				case "not_found_error": return Kind.NOT_FOUND;
+				case "rate_limit_error": case "overloaded_error": case "api_error": return Kind.BUSY;
+				case "billing_error": return Kind.CREDIT;
+				case "invalid_request_error": {
+					String m = te[1].toLowerCase();
+					if (m.contains("credit") || m.contains("balance") || m.contains("billing")) return Kind.CREDIT;
+					return Kind.FORMAT;
+				}
+				default: break;
+			}
+		}
+		return classifyStatus(status);
+	}
+
+	/** {"type":"error","error":{"type":..,"message":..}} から {type, message}。読めなければ null。 */
+	static String[] errorOf(String body) {
+		try {
+			if (body == null || body.isBlank()) return null;
+			if (JsonLite.parse(body) instanceof Map<?, ?> m && m.get("error") instanceof Map<?, ?> e && e.get("type") instanceof String t) {
+				return new String[] {t, e.get("message") instanceof String msg ? msg : ""};
+			}
+		} catch (RuntimeException ex) {
+			// 読めない本文は HTTP コードで分類する
+		}
+		return null;
+	}
+
+	/** 原文を OP に見せる前にキーらしい文字列を消す（sk-ant-… と、渡されたキーそのもの）。長さも切る。 */
+	public static String redact(String text, String key) {
+		if (text == null) return "";
+		String t = text;
+		if (key != null && key.length() >= 8) t = t.replace(key, "…");
+		t = t.replaceAll("sk-ant-[A-Za-z0-9_\\-]+", "sk-ant-…");
+		t = t.replaceAll("[\\r\\n]+", " ");
+		return t.length() > 300 ? t.substring(0, 300) + "…" : t;
 	}
 
 	/** 通信の例外から種類を決める。 */
@@ -53,7 +98,10 @@ public final class ClaudeClient {
 	/** AI 呼び出しの失敗（理由つき）。メッセージには鍵を含めない。 */
 	public static final class Failure extends RuntimeException {
 		public final Kind kind;
-		public Failure(Kind kind, String msg) { super(msg); this.kind = kind; }
+		/** OP にだけ見せる詳細（HTTP コード・error.type・error.message の原文。キーは含めない）。無ければ null。 */
+		public final String detail;
+		public Failure(Kind kind, String msg) { this(kind, msg, null); }
+		public Failure(Kind kind, String msg, String detail) { super(msg); this.kind = kind; this.detail = detail; }
 	}
 
 	/** 再試行までの待ち（ミリ秒）。既定は 1 秒、3 秒（最大2回）。テストで短くする。 */
@@ -61,16 +109,18 @@ public final class ClaudeClient {
 	public void setRetryDelaysMs(long... d) { retryDelaysMs = d.clone(); }
 
 	/** 鑑定結果。fallback=true ならローカル判定（failKind がその理由）。 */
-	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly, Kind failKind, boolean shieldBreak) {
+	public record JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly, Kind failKind, boolean shieldBreak, String failMsg) {
+		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly, Kind failKind, boolean shieldBreak) { this(spec, fallback, scores, fly, failKind, shieldBreak, null); }
 		public JudgeResult(ItemSpec spec, boolean fallback) { this(spec, fallback, null, false, null, false); }
 		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores) { this(spec, fallback, scores, false, null, false); }
 		public JudgeResult(ItemSpec spec, boolean fallback, Scoring.Scores scores, boolean fly) { this(spec, fallback, scores, fly, null, false); }
 		/** ローカル判定になった理由を付ける。 */
-		public JudgeResult withFail(Kind k) { return new JudgeResult(spec, fallback, scores, fly, k, shieldBreak); }
+		public JudgeResult withFail(Kind k) { return new JudgeResult(spec, fallback, scores, fly, k, shieldBreak, failMsg); }
+		public JudgeResult withFail(Kind k, String msg) { return new JudgeResult(spec, fallback, scores, fly, k, shieldBreak, msg); }
 		/** 盾割り（MELEE/TOOL だけ有効）。 */
 		public JudgeResult withShield(boolean on) {
 			boolean ok = on && (spec.kind() == ItemKind.MELEE || spec.kind() == ItemKind.TOOL);
-			return new JudgeResult(spec, fallback, scores, fly, failKind, ok);
+			return new JudgeResult(spec, fallback, scores, fly, failKind, ok, failMsg);
 		}
 	}
 
@@ -168,18 +218,56 @@ public final class ClaudeClient {
 						throw new Failure(Kind.FORMAT, "bad response");
 					}
 				})
-				.exceptionally(e -> local.get().withFail(classify(e)));
+				.exceptionally(e -> { Failure f = toFailure(e); return local.get().withFail(f.kind, f.detail); });
 		} catch (RuntimeException e) {
 			return CompletableFuture.completedFuture(local.get().withFail(Kind.NETWORK));
 		}
 	}
+
+	/** HTTP が 200 以外の時の失敗（本文の type で分類し、原文を OP 用の詳細に入れる。キーは消す）。 */
+	private Failure httpFailure(int status, String body) {
+		Kind k = classifyBody(status, body);
+		String[] te = errorOf(body);
+		String key = config.effectiveKey();
+		String detail = "HTTP " + status + (te == null ? "" : " " + te[0] + ": " + redact(te[1], key));
+		return new Failure(k, "HTTP " + status, detail);
+	}
+
+	/** どんな例外も Failure にする（詳細は Failure の物を残し、他は例外の種類名だけ）。 */
+	static Failure toFailure(Throwable e) {
+		while ((e instanceof java.util.concurrent.CompletionException || e instanceof java.util.concurrent.ExecutionException) && e.getCause() != null) e = e.getCause();
+		if (e instanceof Failure f) return f;
+		return new Failure(classify(e), "failed", e.getClass().getSimpleName());
+	}
+
+	/** キーの確認用: 画像なしの最小のリクエスト（max_tokens 5）を今の設定で1回だけ送る。成功なら ok。 */
+	public CompletableFuture<ProbeResult> probeAsync() {
+		String key = config.effectiveKey();
+		if (key.isEmpty()) return CompletableFuture.completedFuture(new ProbeResult(false, Kind.NO_KEY, null, config.model()));
+		String model = config.model();
+		String body = "{\"model\":" + JsonLite.quote(model) + ",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+		try {
+			int timeoutSec = config.timeoutSec();
+			HttpRequest req = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(timeoutSec))
+				.header("content-type", "application/json").header("x-api-key", key).header("anthropic-version", "2023-06-01")
+				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
+			return sendOnce(req, timeoutSec)
+				.thenApply(x -> new ProbeResult(true, null, null, model))
+				.exceptionally(e -> { Failure f = toFailure(e); return new ProbeResult(false, f.kind, f.detail, model); });
+		} catch (RuntimeException e) {
+			return CompletableFuture.completedFuture(new ProbeResult(false, Kind.NETWORK, e.getClass().getSimpleName(), model));
+		}
+	}
+
+	/** キー確認の結果。detail は OP にだけ見せる原文（キーは含まない）。 */
+	public record ProbeResult(boolean ok, Kind kind, String detail, String model) {}
 
 	/** 1回送る。失敗は Failure（種類つき）にして返す。 */
 	private CompletableFuture<String> sendOnce(HttpRequest req, int timeoutSec) {
 		return http.sendAsync(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
 			.orTimeout(timeoutSec + 5L, TimeUnit.SECONDS)
 			.thenApply(res -> {
-				if (res.statusCode() != 200) throw new Failure(classifyStatus(res.statusCode()), "HTTP " + res.statusCode());
+				if (res.statusCode() != 200) throw httpFailure(res.statusCode(), res.body());
 				return res.body();
 			});
 	}
@@ -194,7 +282,7 @@ public final class ClaudeClient {
 				java.util.concurrent.Executor later = CompletableFuture.delayedExecutor(delays[attempt], TimeUnit.MILLISECONDS);
 				return CompletableFuture.supplyAsync(() -> (Void) null, later).thenCompose(x -> callWithRetry(req, timeoutSec, attempt + 1));
 			}
-			return CompletableFuture.<String>failedFuture(new Failure(k, "failed " + k));
+			return CompletableFuture.<String>failedFuture(toFailure(e));
 		}).thenCompose(f -> f);
 	}
 
@@ -218,7 +306,7 @@ public final class ClaudeClient {
 		ItemSpec s = r.spec();
 		int q = Scoring.tuned(s.quality(), tune);
 		ItemSpec t = Balance.clamp(Boost.uplift(s, Rank.of(s.quality()), Rank.of(q), q, counts));
-		return new JudgeResult(t, r.fallback(), r.scores(), r.fly(), r.failKind(), r.shieldBreak());
+		return new JudgeResult(t, r.fallback(), r.scores(), r.fly(), r.failKind(), r.shieldBreak(), r.failMsg());
 	}
 
 	/** Messages API の返答から text ブロックを連結して取り出す。 */

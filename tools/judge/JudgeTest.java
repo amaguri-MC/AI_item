@@ -171,7 +171,7 @@ public class JudgeTest {
 			String md = mode.get();
 			int n = hits.incrementAndGet();
 			if (md.equals("hang")) { try { Thread.sleep(4000); } catch (InterruptedException e) {} }
-			int code = switch (md) { case "500" -> 500; case "529" -> 529; case "401" -> 401; case "403" -> 403; case "400" -> 400;
+			int code = switch (md) { case "500" -> 500; case "529" -> 529; case "401" -> 401; case "403" -> 403; case "400" -> 400; case "e401" -> 401; case "e403" -> 403; case "e404" -> 404; case "ecredit" -> 400; case "e400" -> 400; case "e429" -> 429; case "e529" -> 529; case "e401html" -> 401;
 				case "429first" -> n == 1 ? 429 : 200; default -> 200; };
 			if (md.equals("429first")) md = "ok";
 			String resp = switch (md) {
@@ -183,6 +183,14 @@ public class JudgeTest {
 				case "petatk" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"MELEE\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"ふわふわ\\\",\\\"fly\\\":true,\\\"role\\\":\\\"ATTACK\\\",\\\"scores\\\":{\\\"form\\\":50,\\\"coloring\\\":50,\\\"detail\\\":50},\\\"damage\\\":9,\\\"effects\\\":[{\\\"type\\\":\\\"FIRE\\\",\\\"power\\\":3},{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":3},{\\\"type\\\":\\\"LUCK\\\",\\\"power\\\":2}]}\"}]}";
 				case "petkind" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"PET\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"x\\\",\\\"effects\\\":[]}\"}]}";
 				case "petoneS" -> "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"kind\\\":\\\"PET\\\",\\\"name\\\":\\\"ふわおばけ\\\",\\\"description\\\":\\\"x\\\",\\\"fly\\\":false,\\\"role\\\":\\\"BUFF\\\",\\\"scores\\\":{\\\"form\\\":95,\\\"coloring\\\":95,\\\"detail\\\":95},\\\"effects\\\":[{\\\"type\\\":\\\"SPEED\\\",\\\"power\\\":1}]}\"}]}";
+				case "e401" -> "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key sk-test-123\"}}";
+				case "e403" -> "{\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"Your API key does not have permission to use the specified resource.\"}}";
+				case "e404" -> "{\"type\":\"error\",\"error\":{\"type\":\"not_found_error\",\"message\":\"model: claude-nope\"}}";
+				case "ecredit" -> "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API.\"}}";
+				case "e400" -> "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"max_tokens: Field required\"}}";
+				case "e429" -> "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Number of requests has exceeded your rate limit.\"}}";
+				case "e529" -> "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}";
+				case "e401html" -> "<html>unauthorized</html>";
 				case "garbage" -> "{\"content\":[{\"type\":\"text\",\"text\":\"ごめん、わからない\"}]}";
 				case "notjson" -> "<html>";
 				default -> "{\"error\":{}}";
@@ -362,6 +370,50 @@ public class JudgeTest {
 		// 接続不能
 		var dead = new ClaudeClient(cfg, URI.create("http://127.0.0.1:1/v1/messages")).judgeAsync(px, "").get();
 		check(dead.fallback(), "connection refused -> local");
+		// --- 本文の type による分類・原文・キーの掃除 ---
+		cl.setRetryDelaysMs(5, 5);
+		Object[][] ec = {{"e401", ClaudeClient.Kind.AUTH, "authentication_error"}, {"e403", ClaudeClient.Kind.PERMISSION, "permission_error"},
+			{"e404", ClaudeClient.Kind.NOT_FOUND, "not_found_error"}, {"ecredit", ClaudeClient.Kind.CREDIT, "credit balance"},
+			{"e400", ClaudeClient.Kind.FORMAT, "invalid_request_error"}, {"e429", ClaudeClient.Kind.BUSY, "rate_limit_error"},
+			{"e529", ClaudeClient.Kind.BUSY, "overloaded_error"}, {"e401html", ClaudeClient.Kind.AUTH, "HTTP 401"}};
+		for (Object[] row : ec) {
+			mode.set((String) row[0]);
+			var er = cl.judgeAsync(px, "").get();
+			check(er.fallback() && er.failKind() == row[1] && er.failMsg() != null && er.failMsg().contains((String) row[2]) && !er.failMsg().contains("sk-test-123"),
+				"error body " + row[0] + " -> " + row[1] + " (" + er.failKind() + ": " + er.failMsg() + ")");
+		}
+		check(ClaudeClient.classifyBody(500, "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"x\"}}") == ClaudeClient.Kind.AUTH, "body type beats HTTP code");
+		check(ClaudeClient.classifyBody(401, "{\"error\":{\"type\":\"weird_error\"}}") == ClaudeClient.Kind.AUTH && ClaudeClient.classifyBody(529, "") == ClaudeClient.Kind.BUSY, "unknown type / no body -> HTTP code");
+		check(!ClaudeClient.retryable(ClaudeClient.Kind.PERMISSION) && !ClaudeClient.retryable(ClaudeClient.Kind.NOT_FOUND) && !ClaudeClient.retryable(ClaudeClient.Kind.CREDIT), "new kinds not retried");
+		check(ClaudeClient.redact("bad key sk-ant-api03-AbC_d-ef12345 and MYSECRETKEY123", "MYSECRETKEY123").equals("bad key sk-ant-… and …"), "redact keys");
+		check(ClaudeClient.redact("x".repeat(400), null).length() == 301, "redact truncates");
+		// 失敗の詳細に配る: 他のキーの形も消える
+		// キー確認（probe）
+		mode.set("ok"); hits.set(0);
+		var pr = cl.probeAsync().get();
+		check(pr.ok() && hits.get() == 1 && gotBody.get().contains("\"max_tokens\":5") && !gotBody.get().contains("image"), "probe ok: minimal request without image");
+		mode.set("e401"); hits.set(0);
+		var pr2 = cl.probeAsync().get();
+		check(!pr2.ok() && pr2.kind() == ClaudeClient.Kind.AUTH && hits.get() == 1 && pr2.detail().contains("authentication_error") && !pr2.detail().contains("sk-test-123"), "probe ng: AUTH, original text without key, no retry");
+		mode.set("e404");
+		check(cl.probeAsync().get().kind() == ClaudeClient.Kind.NOT_FOUND, "probe: wrong model -> NOT_FOUND");
+		check(JudgeConfig.cleanKey("  sk-ant-abc123  ").equals("sk-ant-abc123") && JudgeConfig.cleanKey("\"sk-ant-abc123\"").equals("sk-ant-abc123")
+			&& JudgeConfig.cleanKey("'sk-ant-abc123'").equals("sk-ant-abc123") && JudgeConfig.cleanKey("\u201Csk-ant-abc123\u201D").equals("sk-ant-abc123")
+			&& JudgeConfig.cleanKey("Bearer sk-ant-abc123").equals("sk-ant-abc123") && JudgeConfig.cleanKey("bearer\u3000sk-ant-abc123").equals("sk-ant-abc123")
+			&& JudgeConfig.cleanKey("\u3000sk-ant-abc123\u3000").equals("sk-ant-abc123") && JudgeConfig.cleanKey("sk-ant-abc\n123\r\n").equals("sk-ant-abc123")
+			&& JudgeConfig.cleanKey("x-api-key: sk-ant-abc123").equals("sk-ant-abc123") && JudgeConfig.cleanKey("sk-ant-abc\u200B123").equals("sk-ant-abc123")
+			&& JudgeConfig.cleanKey("\"Bearer sk-ant-abc123\"\n").equals("sk-ant-abc123") && JudgeConfig.cleanKey("   ").isEmpty() && JudgeConfig.cleanKey(null).isEmpty(), "cleanKey");
+		check(JudgeConfig.maskKey("sk-ant-api03-abcdefgh1234").equals("sk-ant-…1234") && JudgeConfig.maskKey("abcdefghijklmn5678").equals("…5678")
+			&& !JudgeConfig.maskKey("sk-ant-api03-abcdefgh1234").contains("abcdefgh"), "maskKey shows only prefix and last 4");
+		Path kp = out.resolve("cfg4/oekaki.json");
+		Files.createDirectories(kp.getParent());
+		JudgeConfig c4 = new JudgeConfig(kp);
+		c4.setApiKey("  \"Bearer sk-ant-zzz999\"\n ");
+		JudgeConfig c4b = new JudgeConfig(kp);
+		c4b.load();
+		check(c4b.effectiveKey().equals("sk-ant-zzz999"), "setApiKey saves the cleaned key");
+		cl.setRetryDelaysMs(10, 10);
+
 		// --- 自動リトライと失敗理由 ---
 		check(ClaudeClient.retryable(ClaudeClient.Kind.BUSY) && ClaudeClient.retryable(ClaudeClient.Kind.TIMEOUT) && ClaudeClient.retryable(ClaudeClient.Kind.NETWORK)
 			&& !ClaudeClient.retryable(ClaudeClient.Kind.NO_KEY) && !ClaudeClient.retryable(ClaudeClient.Kind.AUTH) && !ClaudeClient.retryable(ClaudeClient.Kind.FORMAT), "retryable by kind");

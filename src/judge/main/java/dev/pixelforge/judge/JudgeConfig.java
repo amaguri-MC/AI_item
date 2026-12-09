@@ -40,7 +40,7 @@ public final class JudgeConfig {
 			if (!(o instanceof Map<?, ?> m)) return;
 			loadScoring(m);
 			loadTune(m);
-			apiKey = m.get("apiKey") instanceof String s ? s.strip() : "";
+			apiKey = m.get("apiKey") instanceof String s ? cleanKey(s) : "";
 			model = m.get("model") instanceof String s && !s.isBlank() ? s.strip() : DEFAULT_MODEL;
 			budget = m.get("budget") instanceof Number n ? Math.max(1, Math.min(30, n.intValue())) : DEFAULT_BUDGET;
 			timeoutSec = m.get("timeoutSec") instanceof Number n ? Math.max(3, Math.min(120, n.intValue())) : DEFAULT_TIMEOUT_SEC;
@@ -151,7 +151,7 @@ public final class JudgeConfig {
 		String k = apiKey;
 		if (k != null && !k.isBlank()) return k;
 		String env = System.getenv("ANTHROPIC_API_KEY");
-		return env == null ? "" : env.strip();
+		return env == null ? "" : cleanKey(env);
 	}
 
 	public boolean hasKey() { return !effectiveKey().isEmpty(); }
@@ -160,6 +160,40 @@ public final class JudgeConfig {
 	public Scoring.Weights weights() { return weights; }
 	public int[] thresholds() { return thresholds.clone(); }
 	public int timeoutSec() { return timeoutSec; }
-	public synchronized void setApiKey(String k) { apiKey = k == null ? "" : k.strip(); save(); }
+	public synchronized void setApiKey(String k) { apiKey = cleanKey(k); save(); }
+
+	/**
+	 * 貼り付けたキーの掃除: 前後の空白（全角・改行含む）・引用符・「Bearer 」・途中の空白や改行・ゼロ幅文字を取り除く。
+	 */
+	public static String cleanKey(String raw) {
+		if (raw == null) return "";
+		String s = trimJunk(raw);
+		if (s.regionMatches(true, 0, "x-api-key:", 0, 10)) s = trimJunk(s.substring(10));
+		if (s.length() > 6 && s.regionMatches(true, 0, "bearer", 0, 6) && isSpace(s.charAt(6))) s = trimJunk(s.substring(6));
+		StringBuilder b = new StringBuilder();
+		for (int i = 0; i < s.length(); i++) if (!isSpace(s.charAt(i))) b.append(s.charAt(i));
+		return trimJunk(b.toString());
+	}
+
+	private static boolean isSpace(char c) {
+		return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u3000' || c == '\u00A0' || (c >= '\u200B' && c <= '\u200D') || c == '\uFEFF';
+	}
+
+	private static boolean isQuote(char c) { return "\"'`\u201C\u201D\u2018\u2019\u300C\u300D".indexOf(c) >= 0; }
+
+	/** 前後の空白と引用符を、なくなるまで取る。 */
+	private static String trimJunk(String s) {
+		int a = 0, b = s.length();
+		while (a < b && (isSpace(s.charAt(a)) || isQuote(s.charAt(a)))) a++;
+		while (b > a && (isSpace(s.charAt(b - 1)) || isQuote(s.charAt(b - 1)))) b--;
+		return s.substring(a, b);
+	}
+
+	/** 画面に出してよい形（先頭の sk-ant- と末尾4文字だけ。途中は出さない）。短いキーは長さだけ。 */
+	public static String maskKey(String key) {
+		if (key == null || key.isEmpty()) return "";
+		if (key.length() < 12) return "…（短すぎる）";
+		return (key.startsWith("sk-ant-") ? "sk-ant-" : "") + "…" + key.substring(key.length() - 4);
+	}
 	public synchronized void setModel(String m) { model = m.strip(); save(); }
 }

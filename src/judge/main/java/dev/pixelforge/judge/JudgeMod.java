@@ -40,19 +40,44 @@ public final class JudgeMod implements ModInitializer {
 
 		CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> dispatcher.register(
 			Commands.literal("oekaki")
-				.then(Commands.literal("key").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).then(Commands.argument("key", StringArgumentType.string()).executes(ctx -> {
-					cfg.setApiKey(StringArgumentType.getString(ctx, "key"));
-					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.saved"));
+				.then(Commands.literal("key").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).then(Commands.argument("key", StringArgumentType.greedyString()).executes(ctx -> {
+					String key = JudgeConfig.cleanKey(StringArgumentType.getString(ctx, "key"));
+					if (key.isEmpty()) { ctx.getSource().sendFailure(Component.translatable("oekaki.judge.command.key.empty")); return 0; }
+					cfg.setApiKey(key);
+					// 本人にだけ（途中は出さない）。他の OP には通知しない
+					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.key.saved", JudgeConfig.maskKey(key), key.length()));
+					if (!key.startsWith("sk-ant-")) reply(ctx.getSource(), Component.translatable("oekaki.judge.command.key.warn"));
 					return 1;
 				})))
+				.then(Commands.literal("testkey").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(ctx -> {
+					CommandSourceStack src = ctx.getSource();
+					var server = src.getServer();
+					reply(src, Component.translatable("oekaki.judge.command.testkey.start"));
+					JudgeService.client.probeAsync().whenComplete((r, err) -> server.execute(() -> {
+						if (err != null || r == null) { src.sendFailure(Component.translatable("oekaki.judge.fail.network")); return; }
+						if (r.ok()) { reply(src, Component.translatable("oekaki.judge.command.testkey.ok", r.model())); return; }
+						JudgeService.recordFailure(null, r.kind(), r.detail());
+						src.sendFailure(Component.translatable("oekaki.judge.command.testkey.ng", Component.translatable(JudgeService.failKeyOf(r.kind()))));
+						if (r.detail() != null && !r.detail().isEmpty()) src.sendFailure(Component.translatable("oekaki.judge.chat.opdetail", r.detail()));
+					}));
+					return 1;
+				}))
 				.then(Commands.literal("model").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).then(Commands.argument("name", StringArgumentType.string()).executes(ctx -> {
 					cfg.setModel(StringArgumentType.getString(ctx, "name"));
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.saved"));
 					return 1;
 				})))
 				.then(Commands.literal("status").executes(ctx -> {
-					reply(ctx.getSource(), Component.translatable(
-						cfg.hasKey() ? "oekaki.judge.command.status.key" : "oekaki.judge.command.status.nokey", cfg.model()));
+					String key = cfg.effectiveKey();
+					if (key.isEmpty()) reply(ctx.getSource(), Component.translatable("oekaki.judge.command.status.nokey", cfg.model()));
+					else reply(ctx.getSource(), Component.translatable("oekaki.judge.command.status.key", JudgeConfig.maskKey(key), key.length(), cfg.model()));
+					var k = JudgeService.lastFailKind;
+					if (k == null) reply(ctx.getSource(), Component.translatable("oekaki.judge.command.status.nolast"));
+					else {
+						reply(ctx.getSource(), Component.translatable("oekaki.judge.command.status.last", Component.translatable(JudgeService.failKeyOf(k))));
+						String d = JudgeService.lastFailMsg;
+						if (d != null && !d.isEmpty()) reply(ctx.getSource(), Component.translatable("oekaki.judge.chat.opdetail", d));
+					}
 					return 1;
 				}))
 				.then(Commands.literal("debug").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))

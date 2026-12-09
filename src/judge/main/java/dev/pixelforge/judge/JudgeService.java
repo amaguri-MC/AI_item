@@ -281,7 +281,7 @@ public final class JudgeService {
 		String done = rank + "ランク『" + spec.name() + "』ができた！";
 		send(p, JudgeStatus.DONE, done);
 		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.done", rank, spec.name()));
-		if (res.fallback()) notifyProvisional(p, res.failKind());
+		if (res.fallback()) notifyProvisional(p, res);
 		if (DEBUG.contains(id) && !Commands.LEVEL_GAMEMASTERS.check(p.permissions())) DEBUG.remove(id); // OP でなくなったら外す
 		if (DEBUG.contains(id)) { // debug ON の OP 本人にだけ内訳を見せる
 			ClaudeClient.JudgeResult r = res;
@@ -294,16 +294,39 @@ public final class JudgeService {
 		}
 	}
 
+	static String failKeyOf(ClaudeClient.Kind k) { return failKey(k); }
+
 	private static String failKey(ClaudeClient.Kind k) {
 		if (k == null) return "oekaki.judge.fail.network";
 		return switch (k) {
 			case NO_KEY -> "oekaki.judge.fail.nokey";
 			case AUTH -> "oekaki.judge.fail.auth";
+			case PERMISSION -> "oekaki.judge.fail.permission";
+			case NOT_FOUND -> "oekaki.judge.fail.notfound";
+			case CREDIT -> "oekaki.judge.fail.credit";
 			case BUSY -> "oekaki.judge.fail.busy";
 			case TIMEOUT -> "oekaki.judge.fail.timeout";
 			case NETWORK -> "oekaki.judge.fail.network";
 			case FORMAT -> "oekaki.judge.fail.format";
 		};
+	}
+
+	/** 最後に AI が使えなかった理由（/oekaki status 用）。 */
+	static volatile ClaudeClient.Kind lastFailKind;
+	static volatile String lastFailMsg;
+	static volatile long lastFailAt;
+
+	/** ログに HTTP コードと error.type/message を出し（キーは含まれない）、最後の失敗として覚える。 */
+	static void recordFailure(ServerPlayer p, ClaudeClient.Kind k, String msg) {
+		lastFailKind = k; lastFailMsg = msg; lastFailAt = System.currentTimeMillis();
+		LOG.warn("AI judge failed: kind={} detail={}", k, msg == null ? "-" : msg);
+	}
+
+	/** OP にだけ、API の返答の原文（キーは含まない）を出す。 */
+	private static void opDetail(ServerPlayer p, String msg) {
+		if (msg == null || msg.isEmpty()) return;
+		if (!Commands.LEVEL_GAMEMASTERS.check(p.permissions())) return;
+		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.opdetail", msg).withStyle(ChatFormatting.GRAY));
 	}
 
 	/** クリックで /oekaki rejudge を実行する [AIで鑑定し直す]。 */
@@ -315,8 +338,11 @@ public final class JudgeService {
 	}
 
 	/** 仮鑑定になった理由と、鑑定し直しのボタンをチャットに出す。 */
-	private static void notifyProvisional(ServerPlayer p, ClaudeClient.Kind k) {
+	private static void notifyProvisional(ServerPlayer p, ClaudeClient.JudgeResult res) {
+		ClaudeClient.Kind k = res.failKind();
+		recordFailure(p, k, res.failMsg());
 		p.sendSystemMessage(Component.translatable("oekaki.judge.chat.provisional", Component.translatable(failKey(k))));
+		opDetail(p, res.failMsg());
 		if (k != ClaudeClient.Kind.NO_KEY) p.sendSystemMessage(rejudgeButton()); // キー無しのときは押しても直らないので出さない
 	}
 
@@ -462,8 +488,10 @@ public final class JudgeService {
 		if (p == null || p.hasDisconnected() || p.isRemoved()) return;
 		if (res == null || err != null || (res.fallback() && !convert)) { // また AI が使えなかった: 何も変えない（変換は仮鑑定で作る）
 			ClaudeClient.Kind k = res == null ? null : res.failKind();
+			if (res != null) recordFailure(p, k, res.failMsg());
 			fail(p, "AIにつながらなかったので、仮鑑定のままだよ");
 			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.rejudge.stillfailed", Component.translatable(failKey(k))));
+			if (res != null) opDetail(p, res.failMsg());
 			if (k != ClaudeClient.Kind.NO_KEY) p.sendSystemMessage(rejudgeButton());
 			return;
 		}
@@ -502,7 +530,7 @@ public final class JudgeService {
 			String to = made.get(OekakiComponents.PET_FLY) != null ? "ペット" : "アイテム";
 			send(p, JudgeStatus.DONE, to + "になった！ " + rank + "ランク『" + spec.name() + "』");
 			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.convert.done", to, rank, spec.name()));
-			if (res.fallback()) notifyProvisional(p, res.failKind());
+			if (res.fallback()) notifyProvisional(p, res);
 			return;
 		}
 		send(p, JudgeStatus.DONE, rank + "ランク『" + spec.name() + "』に鑑定し直した！");
