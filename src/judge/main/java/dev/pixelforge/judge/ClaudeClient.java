@@ -229,7 +229,7 @@ public final class ClaudeClient {
 		Kind k = classifyBody(status, body);
 		String[] te = errorOf(body);
 		String key = config.effectiveKey();
-		String detail = "HTTP " + status + (te == null ? "" : " " + te[0] + ": " + redact(te[1], key));
+		String detail = "HTTP " + status + (te == null ? "" : " " + redact(te[0], key) + ": " + redact(te[1], key));
 		return new Failure(k, "HTTP " + status, detail);
 	}
 

@@ -67,7 +67,7 @@ public final class JudgeMod implements ModInitializer {
 					reply(ctx.getSource(), Component.translatable("oekaki.judge.command.saved"));
 					return 1;
 				})))
-				.then(Commands.literal("status").executes(ctx -> {
+				.then(Commands.literal("status").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(ctx -> {
 					String key = cfg.effectiveKey();
 					if (key.isEmpty()) reply(ctx.getSource(), Component.translatable("oekaki.judge.command.status.nokey", cfg.model()));
 					else reply(ctx.getSource(), Component.translatable("oekaki.judge.command.status.key", JudgeConfig.maskKey(key), key.length(), cfg.model()));
