@@ -863,6 +863,7 @@ final class CanvasScreen extends Screen {
 			{"rotl", "0", "rotr", "1", "flip", "2"},
 			{"scale", "-1", "−", "3", "＋", "4", "%v", "-1"},
 			{"pos", "-1", "left", "5", "right", "6", "up", "7", "down", "8", "back", "10", "front", "11"},
+			{"tilt", "-1", "tiltl", "13", "tiltr", "14", "twist", "-1", "twistl", "15", "twistr", "16"},
 			{"reset", "9", "apply", "12"},
 		};
 		List<HBtn> out = new ArrayList<>();
@@ -919,11 +920,12 @@ final class CanvasScreen extends Screen {
 		HeldPose p = draft.pose;
 		click();
 		switch (a) {
-			case 0 -> { int r = p.rot() - 15; if (r < -180) r += 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy(), p.dz()); }
-			case 1 -> { int r = p.rot() + 15; if (r > 180) r -= 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy(), p.dz()); }
-			case 2 -> draft.pose = new HeldPose(p.rot(), !p.flip(), p.scale(), p.dx(), p.dy(), p.dz());
-			case 3 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() - 0.1f) * 10) / 10f, p.dx(), p.dy(), p.dz());
-			case 4 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() + 0.1f) * 10) / 10f, p.dx(), p.dy(), p.dz());
+			// 0 / 1: rot は正面からは前後に倒れる回転（rot 負 = 上側が体の正面＝手前へ）→ 0 = 前に倒す、1 = 後ろに倒す
+			case 0 -> { int r = p.rot() - 15; if (r < -180) r += 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy(), p.dz(), p.tilt(), p.twist()); }
+			case 1 -> { int r = p.rot() + 15; if (r > 180) r -= 360; draft.pose = new HeldPose(r, p.flip(), p.scale(), p.dx(), p.dy(), p.dz(), p.tilt(), p.twist()); }
+			case 2 -> draft.pose = new HeldPose(p.rot(), !p.flip(), p.scale(), p.dx(), p.dy(), p.dz(), p.tilt(), p.twist());
+			case 3 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() - 0.1f) * 10) / 10f, p.dx(), p.dy(), p.dz(), p.tilt(), p.twist());
+			case 4 -> draft.pose = new HeldPose(p.rot(), p.flip(), Math.round((p.scale() + 0.1f) * 10) / 10f, p.dx(), p.dy(), p.dz(), p.tilt(), p.twist());
 			// 位置: ボタンの向き＝既定のプレビュー（斜め前）の画面上の向き。HeldPose の dx/dy（絵の右・上）へ変換する
 			case 5 -> draft.pose = HeldDummyView.moveOnScreen(p, -1, 0);   // 左
 			case 6 -> draft.pose = HeldDummyView.moveOnScreen(p, 1, 0);    // 右
@@ -932,6 +934,10 @@ final class CanvasScreen extends Screen {
 			case 9 -> draft.pose = HeldPose.DEFAULT;
 			case 10 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, 0, 1);    // 奥（プレイヤーの背中側）
 			case 11 -> draft.pose = HeldDummyView.moveOnScreen(p, 0, 0, -1);   // 手前（見ている人の方）
+			case 13 -> draft.pose = HeldDummyView.turn(p, -15, 0);   // 傾き 左（正面から見て反時計回り）
+			case 14 -> draft.pose = HeldDummyView.turn(p, 15, 0);    // 傾き 右（正面から見て時計回り）
+			case 15 -> draft.pose = HeldDummyView.turn(p, 0, -15);   // ひねり 左
+			case 16 -> draft.pose = HeldDummyView.turn(p, 0, 15);    // ひねり 右
 			default -> sendPose(true);   // いま手に持っているアイテムに反映（結果はサーバーの JudgeStatus で表示される）
 		}
 	}

@@ -10,6 +10,7 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.special.SpecialModelRenderer;
 import net.minecraft.world.item.ItemStack;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 
@@ -66,14 +67,24 @@ public final class DrawingSpecialRenderer implements SpecialModelRenderer<Drawin
 	}
 
 	/**
-	 * HeldPose の javadoc の順（点に対して 反転 → 回転 → 拡大 → 平行移動）を、絵の中心 (0.5, 0.5, 0.5) を基準に掛ける。
+	 * HeldPose の javadoc の順（点に対して 反転 → 回転 rot → 傾き tilt → ひねり twist → 拡大 → 平行移動）を、絵の中心 (0.5, 0.5, 0.5) を基準に掛ける。
 	 * 行列は後から積んだものが先に効くので、書く順は逆になる。回転は絵を表（+Z）から見て時計回りが正 → Z 軸まわりに -rot。
 	 * dx, dy, dz は 1/16 ブロック単位で、絵の右・上・表側（+Z）が正。
 	 */
+	/**
+	 * 契約 v13 の tilt / twist の軸（絵のモデル空間）。真正面（yaw 0）のカメラで、三人称の右手の持ち方と GUI の entity 描画の変換を掛けて求めた:
+	 * - 画面の奥行き軸 → 絵の面の中の (0.6, 0.8, 0)。tilt 正（正面から見て時計回り、先端が右へ倒れる）= 軸 (-0.6, -0.8, 0) まわりに +tilt。
+	 * - 参考: 画面の横軸 → 絵の面の法線 (0, 0, 1)。rot（-Z まわり）は正面からは前後に倒れる回転で、rot 負 = 上側が手前（体の正面）へ倒れる。
+	 * - 画面の縦軸 → 絵の面の中の (-0.7986, 0.6018, 0)。twist 正（見る人の方の側が右へ回る）= 軸 (0.7986, -0.6018, 0) まわりに +twist。
+	 */
+	static final float TWIST_AX = 0.7986f, TWIST_AY = -0.6018f, TILT_AX = -0.6f, TILT_AY = -0.8f;
+
 	static void applyHeldPose(PoseStack ps, HeldPose p) {
 		ps.translate(0.5f, 0.5f, 0.5f);
 		ps.translate(p.dx() / 16f, p.dy() / 16f, p.dz() / 16f);   // dz: 絵の面に垂直（表 +Z 側が正）
 		ps.scale(p.scale(), p.scale(), p.scale());
+		if (p.twist() != 0) ps.mulPose(new Quaternionf().rotationAxis((float) Math.toRadians(p.twist()), TWIST_AX, TWIST_AY, 0f));
+		if (p.tilt() != 0) ps.mulPose(new Quaternionf().rotationAxis((float) Math.toRadians(p.tilt()), TILT_AX, TILT_AY, 0f));
 		if (p.rot() != 0) ps.mulPose(Axis.ZP.rotationDegrees(-p.rot()));
 		if (p.flip()) ps.scale(-1f, 1f, 1f);
 		ps.translate(-0.5f, -0.5f, -0.5f);

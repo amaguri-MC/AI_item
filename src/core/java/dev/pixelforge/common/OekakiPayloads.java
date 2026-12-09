@@ -47,13 +47,14 @@ public final class OekakiPayloads {
 	/** C2S（canvas 担当が送る / judge 担当が受ける）: 手に持った時の調整。
 	 *  applyToHeld=false: 次に完成するアイテムに付ける（完成ボタンの直前に送る）。
 	 *  applyToHeld=true: いまメインハンドに持っている描いたアイテム（防具以外）に付け直す。 */
-	public record SetHeldPose(int rot, boolean flip, float scale, float dx, float dy, float dz, boolean applyToHeld) implements CustomPacketPayload {
-		public SetHeldPose(dev.pixelforge.core.HeldPose p, boolean applyToHeld) { this(p.rot(), p.flip(), p.scale(), p.dx(), p.dy(), p.dz(), applyToHeld); }
+	public record SetHeldPose(int rot, boolean flip, float scale, float dx, float dy, float dz, int tilt, int twist, boolean applyToHeld) implements CustomPacketPayload {
+		public SetHeldPose(int rot, boolean flip, float scale, float dx, float dy, float dz, boolean applyToHeld) { this(rot, flip, scale, dx, dy, dz, 0, 0, applyToHeld); }
+		public SetHeldPose(dev.pixelforge.core.HeldPose p, boolean applyToHeld) { this(p.rot(), p.flip(), p.scale(), p.dx(), p.dy(), p.dz(), p.tilt(), p.twist(), applyToHeld); }
 		public static final Type<SetHeldPose> TYPE = new Type<>(Oekaki.id("set_held_pose"));
 		public static final StreamCodec<RegistryFriendlyByteBuf, SetHeldPose> CODEC = StreamCodec.of(
-			(buf, p) -> { buf.writeVarInt(p.rot); buf.writeBoolean(p.flip); buf.writeFloat(p.scale); buf.writeFloat(p.dx); buf.writeFloat(p.dy); buf.writeFloat(p.dz); buf.writeBoolean(p.applyToHeld); },
-			buf -> new SetHeldPose(buf.readVarInt(), buf.readBoolean(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readBoolean()));
-		public dev.pixelforge.core.HeldPose pose() { return new dev.pixelforge.core.HeldPose(rot, flip, scale, dx, dy, dz); }
+			(buf, p) -> { buf.writeVarInt(p.rot); buf.writeBoolean(p.flip); buf.writeFloat(p.scale); buf.writeFloat(p.dx); buf.writeFloat(p.dy); buf.writeFloat(p.dz); buf.writeVarInt(p.tilt); buf.writeVarInt(p.twist); buf.writeBoolean(p.applyToHeld); },
+			buf -> new SetHeldPose(buf.readVarInt(), buf.readBoolean(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean()));
+		public dev.pixelforge.core.HeldPose pose() { return new dev.pixelforge.core.HeldPose(rot, flip, scale, dx, dy, dz, tilt, twist); }
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
@@ -104,6 +105,13 @@ public final class OekakiPayloads {
 		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 	}
 
+	/** S2C（judge 担当が送る / canvas 担当が受ける）: 「持ち方だけ直す」画面を開く。クライアントは自分のメインハンドの描いたアイテム（絵と HELD_POSE）を読み込む。 */
+	public record OpenPoseEditor() implements CustomPacketPayload {
+		public static final Type<OpenPoseEditor> TYPE = new Type<>(Oekaki.id("open_pose_editor"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, OpenPoseEditor> CODEC = StreamCodec.of((buf, p) -> {}, buf -> new OpenPoseEditor());
+		@Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+	}
+
 	/** S2C（judge 担当が送る / canvas 担当が受けて画面右上などに出す）: 鑑定の状況。state: 0=鑑定中 1=完成 2=失敗。text は日本語。 */
 	public record JudgeStatus(int state, String text) implements CustomPacketPayload {
 		public static final int JUDGING = 0, DONE = 1, FAILED = 2;
@@ -124,6 +132,7 @@ public final class OekakiPayloads {
 		PayloadTypeRegistry.clientboundPlay().register(ArchivePage.TYPE, ArchivePage.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ArchiveAction.TYPE, ArchiveAction.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(SubmitPet.TYPE, SubmitPet.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(OpenPoseEditor.TYPE, OpenPoseEditor.CODEC);
 	}
 
 	private OekakiPayloads() {}

@@ -3,6 +3,7 @@ package dev.pixelforge.judge;
 import dev.pixelforge.common.OekakiIds;
 import dev.pixelforge.common.OekakiPayloads.JudgeStatus;
 import dev.pixelforge.common.OekakiComponents;
+import dev.pixelforge.common.OekakiPayloads;
 import dev.pixelforge.common.OekakiPayloads.SetHeldPose;
 import dev.pixelforge.common.OekakiPayloads.SubmitArmor;
 import dev.pixelforge.common.OekakiPayloads.SubmitPet;
@@ -98,6 +99,18 @@ public final class JudgeService {
 		if (pose.isDefault()) s.remove(OekakiComponents.HELD_POSE); else s.set(OekakiComponents.HELD_POSE, pose);
 		p.getInventory().setChanged();
 		send(p, JudgeStatus.DONE, "持ち方を反映した");
+	}
+
+	/** /oekaki pose: メインハンドが描いたアイテム（防具・ペット以外、旧作品も可）なら持ち方の画面を開かせる。 */
+	static void openPoseEditor(ServerPlayer p) {
+		ItemStack s = p.getMainHandItem();
+		boolean ok = !s.isEmpty() && s.get(OekakiComponents.DRAWING) != null
+			&& s.get(OekakiComponents.ARMOR_SKIN) == null && s.get(OekakiComponents.PET_FLY) == null;
+		if (!ok) {
+			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.pose.nohand"));
+			return;
+		}
+		ServerPlayNetworking.send(p, new OekakiPayloads.OpenPoseEditor());
 	}
 
 	static void onSubmit(ServerPlayer p, SubmitDrawing payload) {

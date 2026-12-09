@@ -70,8 +70,15 @@ final class HeldDummyView {
 		if (sx > 0) ddz += 1F;
 		if (sy < 0) { ddx += 0.80F; ddy -= 0.60F; }
 		if (sy > 0) { ddx -= 0.80F; ddy += 0.60F; }
-		return new HeldPose(p.rot(), p.flip(), p.scale(), r2(p.dx() + ddx * MOVE_STEP), r2(p.dy() + ddy * MOVE_STEP), r2(p.dz() + ddz * MOVE_STEP));
+		return new HeldPose(p.rot(), p.flip(), p.scale(), r2(p.dx() + ddx * MOVE_STEP), r2(p.dy() + ddy * MOVE_STEP), r2(p.dz() + ddz * MOVE_STEP), p.tilt(), p.twist());
 	}
+
+	/** 傾き（正 = 正面から見て時計回り）・ひねりを足す（-180..180 で一周させる）。他の成分は保つ。 */
+	static HeldPose turn(HeldPose p, int dTilt, int dTwist) {
+		return new HeldPose(p.rot(), p.flip(), p.scale(), p.dx(), p.dy(), p.dz(), wrap(p.tilt() + dTilt), wrap(p.twist() + dTwist));
+	}
+
+	private static int wrap(int a) { while (a > 180) a -= 360; while (a < -180) a += 360; return a; }
 
 	private static float r2(float v) { return Math.round(v * 100F) / 100F; }
 

@@ -234,6 +234,28 @@ public class OekakiClientGameTest implements FabricClientGameTest {
 			context.takeScreenshot("06b_pose_firstperson");
 			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, 0f, true)));
 			context.waitTicks(10);
+			// 持ち方だけ直す画面: /oekaki pose → 傾き右3回・ひねり右3回 → 撮る → 決定 → 手のアイテムに入る
+			server.runCommand("execute as @p run oekaki pose");
+			context.waitTicks(10);
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.heldYawForTest(0));
+			context.waitTicks(3);
+			context.takeScreenshot("06c_pose_editor_default");
+			for (int k = 0; k < 3; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.poseEditorActionForTest(14));
+			context.waitTicks(3);
+			context.takeScreenshot("06d_pose_editor_tilt_right3");
+			for (int k = 0; k < 3; k++) context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.poseEditorActionForTest(16));
+			context.waitTicks(3);
+			context.takeScreenshot("06e_pose_editor_twist_right3");
+			context.runOnClient(mc -> dev.pixelforge.canvas.client.CanvasClient.poseEditorActionForTest(-1));
+			context.waitTicks(10);
+			String pose2 = server.computeOnServer(s -> String.valueOf(s.getPlayerList().getPlayers().get(0).getMainHandItem().get(OekakiComponents.HELD_POSE)));
+			log("pose editor applied: %s", pose2);
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+			context.waitTicks(10);
+			context.takeScreenshot("06f_pose_editor_result_3rd");
+			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+			context.runOnClient(mc -> ClientPlayNetworking.send(new OekakiPayloads.SetHeldPose(0, false, 1f, 0f, 0f, 0f, true)));
+			context.waitTicks(10);
 			server.runCommand("execute as @p run item replace entity @s weapon.offhand with minecraft:diamond_sword");
 			context.runOnClient(mc -> mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
 			context.waitTicks(10);

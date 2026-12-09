@@ -18,6 +18,8 @@ public class CanvasClient implements ClientModInitializer {
 			context.client().execute(() -> onOpen(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(OekakiPayloads.JudgeStatus.TYPE, (payload, context) ->
 			context.client().execute(() -> onStatus(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(OekakiPayloads.OpenPoseEditor.TYPE, (payload, context) ->
+			context.client().execute(CanvasClient::openPoseEditor));   // 契約 v14: /oekaki pose
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
 			StatusHud.clear();
 			CanvasDraft.resetAll();
@@ -83,6 +85,17 @@ public class CanvasClient implements ClientModInitializer {
 		StatusHud.set(p.state(), p.text());
 		if (p.state() == OekakiPayloads.JudgeStatus.FAILED) CanvasDraft.restorePending();   // 失敗したら描きかけに戻す
 		else if (p.state() == OekakiPayloads.JudgeStatus.DONE) CanvasDraft.dropPending();
+	}
+
+	/** 「持ち方だけ直す」画面を今のメインハンドで開く（描きかけ CanvasDraft には触らない）。 */
+	private static void openPoseEditor() { Minecraft.getInstance().gui.setScreen(PoseEditorScreen.fromMainHand()); }
+
+	/** gametest 用（クライアントスレッドから呼ぶ）: 今のメインハンドで「持ち方だけ直す」画面を開く。 */
+	public static void openPoseEditorForTest() { openPoseEditor(); }
+
+	/** gametest 用: 「持ち方だけ直す」画面のボタンを押す（CanvasScreen の持ち方パネルと同じ番号、-1 = 決定）。 */
+	public static void poseEditorActionForTest(int a) {
+		if (Minecraft.getInstance().gui.screen() instanceof PoseEditorScreen ps) ps.actionForTest(a);
 	}
 
 	/** gametest 用: 持ち方パネルのボタンを押す（CanvasScreen.heldAction と同じ番号）。 */
