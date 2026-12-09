@@ -138,6 +138,15 @@ public class JudgeTest {
 		c3.setApiKey("sk-new");
 		check(Files.readString(tp).contains("someFutureKey") && c3.tuneAll().isEmpty(), "setApiKey keeps unknown keys");
 
+		// --- SCORE_DETAIL ---
+		Rank.setThresholds(15, 35, 60, 82);
+		check(ScoreText.encode(new Scoring.Scores(62, 48, 40), 20).equals("62,48,40,20") && ScoreText.encode(null, 20).equals("-1,-1,-1,20"), "scoreDetail encode");
+		check(ScoreText.format(70, "62,48,40,20", false).equals("形 62・彩色 48・書き込み 40・補正 +20 → 70（A）"), "scoreText: ai with tune");
+		check(ScoreText.format(50, "62,48,40,0", true).equals("形 62・彩色 48・書き込み 40 → 50（B）・仮鑑定"), "scoreText: no tune, provisional");
+		check(ScoreText.format(45, "-1,-1,-1,10", true).equals("ローカル判定・補正 +10 → 45（B）・仮鑑定"), "scoreText: local");
+		check(ScoreText.format(30, null, false).equals("点数の記録なし") && !ScoreText.format(30, "50,50,50,0", false).equals("点数の記録なし"), "scoreText: legacy has no record");
+		check(ScoreText.format(55, null, false).equals("合計 55（B）") && ScoreText.format(55, "garbage", false).equals("合計 55（B）"), "scoreText: no detail but real quality");
+
 		// --- JsonLite ---
 		check(JsonLite.parse("{\"a\":[1,\"x\\n\\u3042\"]}") instanceof Map, "JsonLite parse");
 		check(JsonLite.quote("a\"b\\\n日").equals("\"a\\\"b\\\\\\n日\""), "JsonLite quote");

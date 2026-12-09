@@ -167,6 +167,31 @@ final class ArchiveScreen extends Screen {
 		return rows;
 	}
 
+	/** 見ている人が OP か（クライアントの権限レベルで判定）。 */
+	private static boolean viewerIsOp() {
+		var pl = Minecraft.getInstance().player;
+		return pl != null && net.minecraft.commands.Commands.LEVEL_GAMEMASTERS.check(pl.permissions());
+	}
+
+	/** OP だけに見せる点数の行。非 OP や SPEC が無い時は null。 */
+	private String scoreLine(ArchiveEntry e) {
+		if (!viewerIsOp()) return null;
+		var spec = e.stack().get(OekakiComponents.SPEC);
+		if (spec == null) return null;
+		String d = e.stack().get(OekakiComponents.SCORE_DETAIL);
+		int q = spec.quality();
+		if (d == null) return q == dev.pixelforge.core.ItemSpec.DEFAULT_QUALITY ? t("oekaki.archive.score.none") : t("oekaki.archive.score", q);
+		String[] v = d.split(",");
+		try {
+			int form = Integer.parseInt(v[0].trim()), col = Integer.parseInt(v[1].trim()), det = Integer.parseInt(v[2].trim());
+			int tune = v.length > 3 ? Integer.parseInt(v[3].trim()) : 0;
+			if (form < 0 || col < 0 || det < 0) return t("oekaki.archive.score.local", q, tune >= 0 ? "+" + tune : String.valueOf(tune));
+			return t("oekaki.archive.score.full", q, form, col, det, tune >= 0 ? "+" + tune : String.valueOf(tune));
+		} catch (RuntimeException ex) {
+			return t("oekaki.archive.score", q);
+		}
+	}
+
 	private boolean affordable(ArchiveEntry e) { return e.cost() <= page.diamonds(); }
 
 	private void drawCell(GuiGraphicsExtractor g, Font f, ArchiveEntry e, int i, boolean hov, int mx, int my) {
@@ -255,6 +280,8 @@ final class ArchiveScreen extends Screen {
 		lines.addAll(Screen.getTooltipFromItem(Minecraft.getInstance(), e.stack()));
 		String date = DateTimeFormatter.ofPattern(t("oekaki.archive.date")).format(Instant.ofEpochMilli(e.createdAt()).atZone(ZoneId.systemDefault()));
 		lines.add(Component.literal(t("oekaki.archive.created", date)).withColor(0xAAAAAA));
+		String sc = scoreLine(e);
+		if (sc != null) lines.add(Component.literal(sc).withColor(0xFFD966));
 		if (canRejudge(e) || canConvert(e)) lines.add(Component.translatable("oekaki.archive.menu.hint").withColor(0xFF9ACB));
 		if (e.cost() <= 0) lines.add(Component.translatable("oekaki.archive.free").withColor(0x55FF55));
 		else {

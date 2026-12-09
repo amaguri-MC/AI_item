@@ -101,6 +101,18 @@ public final class JudgeService {
 		send(p, JudgeStatus.DONE, "持ち方を反映した");
 	}
 
+	/** /oekaki score（OP のみ）: メインハンドの作品の点数と内訳。返事は本人だけ。 */
+	static void showScore(ServerPlayer p) {
+		ItemStack s = p.getMainHandItem();
+		var spec = s.isEmpty() ? null : s.get(OekakiComponents.SPEC);
+		if (spec == null) {
+			p.sendSystemMessage(Component.translatable("oekaki.judge.chat.pose.nohand"));
+			return;
+		}
+		boolean prov = Boolean.TRUE.equals(s.get(OekakiComponents.PROVISIONAL));
+		p.sendSystemMessage(Component.literal(ScoreText.format(spec.quality(), s.get(OekakiComponents.SCORE_DETAIL), prov)));
+	}
+
 	/** /oekaki pose: メインハンドが描いたアイテム（防具・ペット以外、旧作品も可）なら持ち方の画面を開かせる。 */
 	static void openPoseEditor(ServerPlayer p) {
 		ItemStack s = p.getMainHandItem();
@@ -263,6 +275,7 @@ public final class JudgeService {
 			return;
 		}
 		DrawnItemFactory.setShieldBreak(stack, res.shieldBreak()); // MELEE/TOOL 以外は item 側で何もしない
+		stack.set(OekakiComponents.SCORE_DETAIL, ScoreText.encode(res.scores(), config.tuneOf(id))); // OP の確認用の内訳
 		if (res.fallback()) DrawnItemFactory.markProvisional(stack); // ローカル判定の物には「仮鑑定」の印（後から AI で鑑定し直せる）
 		else stack.set(OekakiComponents.PROVISIONAL, false); // AI の鑑定結果は引き直せない（印は必ず false）
 		if (!armor) {
@@ -504,6 +517,7 @@ public final class JudgeService {
 			return;
 		}
 		DrawnItemFactory.setShieldBreak(made, res.shieldBreak()); // 作り直すと外れるので付け直す（アイテムになる時だけ意味がある）
+		made.set(OekakiComponents.SCORE_DETAIL, ScoreText.encode(res.scores(), config.tuneOf(id)));
 		if (convert) {
 			made.set(OekakiComponents.CONVERTED, true); // もう変換できない。持ち方は引き継がない・個数は新しい種類の既定
 			if (res.fallback()) DrawnItemFactory.markProvisional(made); else made.set(OekakiComponents.PROVISIONAL, false);

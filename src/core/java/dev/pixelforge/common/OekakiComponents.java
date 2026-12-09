@@ -59,6 +59,11 @@ public final class OekakiComponents {
 		Oekaki.id("shield_break"), DataComponentType.<Boolean>builder()
 			.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL).build());
 
+	/** 採点の内訳（OP の確認用。プレイヤーには見せない）: "form,coloring,detail,tune"（各 0..100、tune は補正点、不明は -1）。AI 鑑定のときだけ付く。 */
+	public static final DataComponentType<String> SCORE_DETAIL = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
+		Oekaki.id("score_detail"), DataComponentType.<String>builder()
+			.persistent(Codec.STRING).networkSynchronized(ByteBufCodecs.STRING_UTF8).build());
+
 	/** アイテム⇔ペットの変換を一度使ったら true（もう変換できない）。 */
 	public static final DataComponentType<Boolean> CONVERTED = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,
 		Oekaki.id("converted"), DataComponentType.<Boolean>builder()

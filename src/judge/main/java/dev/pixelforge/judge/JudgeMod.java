@@ -123,6 +123,10 @@ public final class JudgeMod implements ModInitializer {
 						reply(ctx.getSource(), Component.translatable("oekaki.judge.command.tune.set", name, pts));
 						return 1;
 					}))))
+				.then(Commands.literal("score").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(ctx -> { // OP のみ・本人だけに返す
+					JudgeService.showScore(ctx.getSource().getPlayerOrException());
+					return 1;
+				}))
 				.then(Commands.literal("pose").executes(ctx -> { // 誰でも（持ち方だけ直す画面）
 					JudgeService.openPoseEditor(ctx.getSource().getPlayerOrException());
 					return 1;
